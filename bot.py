@@ -432,7 +432,7 @@ def fetch(tf, cfg):
 def spot_open_mask(idx):
     """Heures d'ouverture de l'or au comptant : dim. 18:00 → ven. 17:00 (New York), pause 17:00-18:00 chaque jour."""
     ny = idx.tz_convert(NY)
-    wd, h = ny.dayofweek, ny.hour
+    wd, h = ny.day_of_week, ny.hour
     closed = (wd == 5) | ((wd == 4) & (h >= 17)) | ((wd == 6) & (h < 18)) | ((wd <= 3) & (h == 17))
     return ~np.asarray(closed)
 
@@ -851,7 +851,7 @@ def weekly_report(state, cfg, week):
 def maybe_weekly_report(state, cfg, force=False):
     now = pd.Timestamp.now(tz="UTC")
     ny = now.tz_convert(NY)
-    after_close = (ny.dayofweek == 4 and ny.hour >= 17) or ny.dayofweek == 5 or (ny.dayofweek == 6 and ny.hour < 18)
+    after_close = (ny.day_of_week == 4 and ny.hour >= 17) or ny.day_of_week == 5 or (ny.day_of_week == 6 and ny.hour < 18)
     week = week_id(now)
     if force or (cfg.get("weekly_report", True) and after_close and state.get("last_report") != week):
         send(weekly_report(state, cfg, week))
