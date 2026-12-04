@@ -1,0 +1,41 @@
+{
+  "symbol_name": "XAUUSD",
+  "data_source": "auto",
+  "timeframes": ["5m", "15m"],
+
+  "account_size": 1000,
+  "risk_percent": 1.0,
+
+  "direction": "both",
+  "entry_mode": "both",
+  "min_score": 4,
+
+  "pullback_lookback": 5,
+  "donchian_length": 20,
+  "htf_ema_length": 50,
+  "ema_fast": 21,
+  "ema_mid": 50,
+  "ema_slow": 200,
+  "adx_length": 14,
+  "adx_min": 20,
+  "rsi_length": 14,
+  "volume_length": 20,
+
+  "atr_length": 14,
+  "sl_lookback": 5,
+  "sl_buffer_atr": 0.25,
+  "max_sl_atr": 3.0,
+  "atr_stop": 2.0,
+  "tp1_r": 1.0,
+  "tp2_r": 2.0,
+  "tp3_r": 3.0,
+  "tp1_percent": 33,
+  "tp2_percent": 33,
+  "breakeven_after_tp1": true,
+  "trail_to_tp1_after_tp2": true,
+
+  "daily_stop": true,
+  "daily_stop_r": 3.0,
+
+  "weekly_report": true
+}
