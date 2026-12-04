@@ -5,7 +5,7 @@
     "5m",
     "15m"
   ],
-  "account_size": 1000,
+  "account_size": 2000,
   "risk_percent": 1.0,
   "direction": "both",
   "entry_mode": "both",
