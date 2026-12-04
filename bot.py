@@ -1,21 +1,22 @@
 """
-Bot d'alertes Confluence Pro — XAUUSD (1m, 5m, 15m) → Telegram
----------------------------------------------------------------
-Reprend les règles de l'indicateur TradingView « Confluence Pro » et envoie sur Telegram :
-  • chaque signal ACHAT / VENTE (entrée, SL, TP1, TP2, TP3, distances en $, risque, taille)
-  • TP1 / TP2 / TP3 touchés, SL touché, sortie à break-even
-  • le bilan de la semaine (R gagnés / R perdus) le vendredi après la clôture de l'or
+Bot d'alertes Confluence Pro — XAUUSD → Telegram, avec analyse de Claude avant chaque signal
+-------------------------------------------------------------------------------------------
+1. L'indicateur « Confluence Pro » détecte un trade possible (entrée, SL, TP1/TP2/TP3).
+2. Le bot prépare le contexte : graphique, plus haut/bas d'hier, range Asie, sommets/creux,
+   chiffres ronds, tendances 15m/1h, volatilité, session, annonces économiques USD.
+3. Claude (API Anthropic) analyse le tout selon les principes des grands traders
+   et répond PRENDRE ou ÉVITER, avec une note de confiance et ses raisons.
+4. Seuls les trades validés t'arrivent sur Telegram (graphique + analyse), puis le suivi
+   TP1 / TP2 / TP3 / SL, et le bilan de la semaine le vendredi soir.
 
-Données : contrat perpétuel XAUUSDT de Binance (temps réel, gratuit, sans clé).
-          Secours : Yahoo GC=F (contrat à terme COMEX, cotations retardées).
+Données : Binance XAUUSDT (temps réel) → Kraken PAXG/USD (temps réel) → Yahoo GC=F (retardé).
 
 Utilisation :
-  python bot.py            -> une vérification puis s'arrête
-  python bot.py --loop     -> tourne en continu, vérifie chaque minute (nécessaire pour le 1m)
+  python bot.py            -> une vérification puis s'arrête (utilisé par GitHub)
+  python bot.py --loop     -> tourne en continu, vérifie chaque minute
   python bot.py --bilan    -> envoie tout de suite le bilan de la semaine en cours
 
-Secrets (variables d'environnement) : TELEGRAM_TOKEN, TELEGRAM_CHAT_ID
-Sans eux, les messages sont seulement affichés (mode test).
+Secrets (variables d'environnement) : TELEGRAM_TOKEN, TELEGRAM_CHAT_ID, ANTHROPIC_API_KEY
 
 Ce n'est pas un conseil financier. Testez avant de risquer de l'argent réel.
 """
@@ -442,6 +443,360 @@ def prepare(df, tf):
     return df[spot_open_mask(df.index)]  # comme le graphique XAUUSD de ton broker
 
 
+
+# ───────────────────────────── contexte de marché pour l'analyse ─────────────────────────────
+def session_name(ts):
+    p = ts.tz_convert(PARIS)
+    h = p.hour + p.minute / 60
+    if h < 8:
+        return "Asie (volatilité faible en général)"
+    if h < 14.5:
+        return "Londres"
+    if h < 17.5:
+        return "Londres + New York (chevauchement, la plus active)"
+    if h < 22:
+        return "New York"
+    return "Fin de New York (liquidité faible)"
+
+
+def ny_day(idx):
+    """Jour de trading de l'or : commence à 18:00 New York la veille."""
+    return np.asarray((idx.tz_convert(NY) + pd.Timedelta(hours=6)).date)
+
+
+def swing_levels(df, n=100, k=3):
+    d = df.iloc[-n:]
+    hi, lo = d["High"], d["Low"]
+    piv_hi = hi[(hi == hi.rolling(2 * k + 1, center=True).max())].dropna()
+    piv_lo = lo[(lo == lo.rolling(2 * k + 1, center=True).min())].dropna()
+    return piv_hi, piv_lo
+
+
+def resample_ohlc(df, rule):
+    return df.resample(rule, label="left", closed="left").agg(
+        {"Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"}
+    ).dropna(subset=["Close"])
+
+
+def trend_text(close, fast=50, slow=200):
+    if len(close) < slow // 2:
+        return "historique insuffisant"
+    ef, es = ema(close, fast).iloc[-1], ema(close, slow).iloc[-1]
+    slope = ema(close, fast).iloc[-1] - ema(close, fast).iloc[-6]
+    side = "haussière" if ef > es and close.iloc[-1] > ef else "baissière" if ef < es and close.iloc[-1] < ef else "neutre / range"
+    return f"{side} (EMA{fast} {px(ef)}, EMA{slow} {px(es)}, pente EMA{fast} {slope:+.2f} $ sur 5 bougies)"
+
+
+def market_context(df, x, t, tf, news):
+    e, risk = t["entry"], t["risk"]
+    last = df.index[-1]
+    days = ny_day(df.index)
+    today = days[-1]
+    prev_mask = np.asarray(days < today, dtype=bool)
+    lines = []
+
+    def lvl(name, price):
+        if price is None or np.isnan(price):
+            return
+        lines.append(f"- {name} : {px(price)} (distance {usd(price - e)}, soit {(price - e) / risk:+.2f}R)")
+
+    lines.append(f"Heure de la bougie signal : {hhmm(last)} (Paris) · session : {session_name(last)}")
+    if prev_mask.any():
+        prev_day = max(d for d in days[prev_mask])
+        pd_df = df[np.asarray(days == prev_day, dtype=bool)]
+        lvl("Plus haut d'hier", pd_df["High"].max())
+        lvl("Plus bas d'hier", pd_df["Low"].min())
+        lvl("Clôture d'hier", pd_df["Close"].iloc[-1])
+    td = df[np.asarray(days == today, dtype=bool)]
+    if len(td):
+        lvl("Plus haut du jour", td["High"].max())
+        lvl("Plus bas du jour", td["Low"].min())
+        lvl("Ouverture du jour", td["Open"].iloc[0])
+        asia = td[td.index.tz_convert(PARIS).hour < 8]
+        if len(asia):
+            lvl("Haut du range Asie", asia["High"].max())
+            lvl("Bas du range Asie", asia["Low"].min())
+    for step in (10, 50, 100):
+        below, above = np.floor(e / step) * step, np.ceil(e / step) * step
+        lines.append(f"- Chiffres ronds ({step} $) : {px(below)} en dessous, {px(above)} au-dessus")
+    ph, pl = swing_levels(df)
+    above = sorted(v for v in ph.values if v > e)[:3]
+    below = sorted((v for v in pl.values if v < e), reverse=True)[:3]
+    lines.append("- Sommets récents au-dessus : " + (", ".join(f"{px(v)} ({(v - e) / risk:+.1f}R)" for v in above) or "aucun"))
+    lines.append("- Creux récents en dessous : " + (", ".join(f"{px(v)} ({(v - e) / risk:+.1f}R)" for v in below) or "aucun"))
+
+    atr = x["atr"].iloc[-1]
+    atr_rank = (x["atr"].iloc[-200:] < atr).mean() * 100
+    row = x.iloc[-1]
+    lines += [
+        f"ATR({tf}) : {atr:.2f} $ (plus élevé que {atr_rank:.0f} % des 200 dernières bougies) · risque du trade = {risk / atr:.2f} ATR",
+        f"RSI : {row['rsi']:.1f} · ADX : {row['adx']:.1f} (DI+ {row['diP']:.1f} / DI- {row['diM']:.1f})",
+        f"Écart du prix à l'EMA21 : {(e - row['emaF']) / atr:+.2f} ATR",
+        f"Tendance {tf} : {trend_text(df['Close'])}",
+    ]
+    if tf in ("1m", "5m"):
+        lines.append(f"Tendance 15m : {trend_text(resample_ohlc(df, '15min')['Close'])}")
+    lines.append(f"Tendance 1h : {trend_text(resample_ohlc(df, '1h')['Close'], 20, 50)}")
+    lines.append("\nAnnonces économiques USD (heure de Paris) :")
+    lines += news or ["- aucune annonce importante trouvée (ou calendrier indisponible)"]
+
+    tail = df.iloc[-40:]
+    csv = "\n".join(
+        f"{i.tz_convert(PARIS).strftime('%H:%M')},{r.Open:.2f},{r.High:.2f},{r.Low:.2f},{r.Close:.2f},{r.Volume:.0f}"
+        for i, r in tail.iterrows()
+    )
+    lines.append(f"\n40 dernières bougies {tf} (heure Paris,open,high,low,close,volume) :\n{csv}")
+    return "\n".join(lines)
+
+
+# ───────────────────────────── calendrier économique (gratuit) ─────────────────────────────
+_NEWS_CACHE = {"t": 0, "rows": []}
+
+
+def fetch_news():
+    if time.time() - _NEWS_CACHE["t"] < 1800:
+        return _NEWS_CACHE["rows"]
+    rows = []
+    try:
+        req = urllib.request.Request(
+            "https://nfs.faireconomy.media/ff_calendar_thisweek.json", headers={"User-Agent": "Mozilla/5.0"}
+        )
+        with urllib.request.urlopen(req, timeout=20) as r:
+            rows = json.loads(r.read().decode())
+    except Exception as e:  # noqa: BLE001
+        print(f"Calendrier économique indisponible ({e})")
+    _NEWS_CACHE.update(t=time.time(), rows=rows)
+    return rows
+
+
+def news_around(ts, before_h=2, after_h=8):
+    out, block = [], None
+    for n in fetch_news():
+        if n.get("country") != "USD" or n.get("impact") not in ("High", "Medium"):
+            continue
+        try:
+            nt = pd.Timestamp(n["date"]).tz_convert("UTC")
+        except Exception:  # noqa: BLE001
+            continue
+        delta_min = (nt - ts).total_seconds() / 60
+        if -before_h * 60 <= delta_min <= after_h * 60:
+            imp = "🔴 FORT" if n["impact"] == "High" else "🟠 moyen"
+            when = f"dans {delta_min:.0f} min" if delta_min >= 0 else f"il y a {-delta_min:.0f} min"
+            out.append(f"- {nt.tz_convert(PARIS).strftime('%a %H:%M')} {imp} : {n.get('title', '?')} ({when})")
+            if n["impact"] == "High" and (block is None or abs(delta_min) < abs(block[1])):
+                block = (n.get("title", "?"), delta_min)
+    return out, block
+
+
+# ───────────────────────────── graphique ─────────────────────────────
+def chart_png(df, x, t, tf, cfg):
+    try:
+        import io
+
+        import matplotlib
+
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except Exception as e:  # noqa: BLE001
+        print(f"Graphique impossible ({e})")
+        return None
+    d = df.iloc[-120:]
+    xx = x.iloc[-120:]
+    n = len(d)
+    fig, ax = plt.subplots(figsize=(11, 6), dpi=110)
+    fig.patch.set_facecolor("#131722")
+    ax.set_facecolor("#131722")
+    for i, (_, r) in enumerate(d.iterrows()):
+        col = "#26a69a" if r.Close >= r.Open else "#ef5350"
+        ax.vlines(i, r.Low, r.High, color=col, linewidth=0.8)
+        ax.add_patch(plt.Rectangle((i - 0.35, min(r.Open, r.Close)), 0.7, max(abs(r.Close - r.Open), 1e-6), color=col))
+    ax.plot(range(n), xx["emaF"].values, color="orange", lw=1, label=f"EMA{cfg['ema_fast']}")
+    ax.plot(range(n), xx["emaM"].values, color="#00bcd4", lw=1.3, label=f"EMA{cfg['ema_mid']}")
+    ax.plot(range(n), xx["emaS"].values, color="#ab47bc", lw=1.3, label=f"EMA{cfg['ema_slow']}")
+    levels = [("Entrée", t["entry"], "#2962ff"), ("SL", t["sl0"], "#ff1744"), ("TP1", t["tp1"], "#66bb6a"),
+              ("TP2", t["tp2"], "#43a047"), ("TP3", t["tp3"], "#00c853")]
+    for name, y, c in levels:
+        ax.axhline(y, color=c, lw=1.2, ls="--" if name.startswith("TP") and name != "TP3" else "-")
+        ax.text(n + 0.5, y, f" {name} {px(y)}", color="white", fontsize=8, va="center",
+                bbox=dict(facecolor=c, edgecolor="none", pad=1.5))
+    ys = [d["Low"].min(), d["High"].max()] + [y for _, y, _ in levels]
+    lo_y, hi_y = min(ys), max(ys)
+    pad = (hi_y - lo_y) * 0.06
+    ax.set_ylim(lo_y - pad, hi_y + pad)
+    days = ny_day(df.index)
+    prev = [dd for dd in set(days) if dd < days[-1]]
+    if prev:
+        pdf = df[np.asarray(days == max(prev), dtype=bool)]
+        for name, y in (("Haut veille", pdf["High"].max()), ("Bas veille", pdf["Low"].min())):
+            if lo_y - pad <= y <= hi_y + pad:  # seulement s'il est dans le cadre
+                ax.axhline(y, color="#9e9e9e", lw=0.8, ls=":")
+                ax.text(n * 0.35, y, name, color="#bdbdbd", fontsize=7, va="bottom")
+    ax.axvline(n - 1, color="#ffeb3b", lw=0.6, alpha=0.5)
+    step = max(1, n // 8)
+    ax.set_xticks(range(0, n, step))
+    ax.set_xticklabels([i.tz_convert(PARIS).strftime("%d/%m %H:%M") for i in d.index[::step]], fontsize=7, color="#b2b5be")
+    ax.tick_params(axis="y", colors="#b2b5be", labelsize=8)
+    for s in ax.spines.values():
+        s.set_color("#363a45")
+    ax.grid(color="#2a2e39", lw=0.5)
+    ax.set_xlim(-1, n + 12)
+    side = "ACHAT" if t["dir"] == 1 else "VENTE"
+    ax.set_title(f"{cfg.get('symbol_name', 'XAUUSD')} {tf} — signal {side} (score {t['score']}/5)", color="white", fontsize=11)
+    ax.legend(loc="upper left", fontsize=7, facecolor="#1e222d", labelcolor="white", edgecolor="#363a45")
+    buf = io.BytesIO()
+    fig.tight_layout()
+    fig.savefig(buf, format="png", facecolor=fig.get_facecolor())
+    plt.close(fig)
+    return buf.getvalue()
+
+
+# ───────────────────────────── analyse par Claude ─────────────────────────────
+SYSTEM_PROMPT = """Tu es un trader professionnel spécialisé dans l'or (XAUUSD) en intraday et un gestionnaire de risque exigeant.
+Un système automatique (indicateur « Confluence Pro ») propose un trade. Ton rôle : décider si ce trade mérite d'être pris, en t'appuyant sur les principes des grands classiques du trading :
+- Tendance et unités de temps multiples (Elder, Triple Screen ; Murphy) : un signal contre la tendance supérieure est plus faible.
+- Contexte et action des prix (Al Brooks) : tendance claire ou range ? qualité de la bougie signal ? marché trop étendu loin de sa moyenne ?
+- Supports et résistances : un achat juste sous une résistance (plus haut d'hier, sommet récent, chiffre rond, haut du range Asie) ou une vente juste au-dessus d'un support laisse peu de place ; il faut idéalement au moins 1R de champ libre jusqu'au premier obstacle.
+- Liquidité : les plus hauts/plus bas évidents attirent souvent des mèches (chasse aux stops) ; un stop placé juste derrière un niveau évident est fragile.
+- Volatilité et sessions : l'or bouge surtout à Londres et New York ; la session Asie et la fin de New York donnent plus de faux signaux.
+- Annonces économiques : éviter d'entrer dans les 30 minutes avant ou après une annonce USD à fort impact (CPI, NFP, FOMC, PCE…).
+- Gestion du risque (Van Tharp, Mark Douglas) : penser en R et en probabilités, être sélectif, ne garder que les configurations au-dessus de la moyenne.
+
+Tu reçois le graphique, les niveaux clés avec leur distance en R, les indicateurs, les annonces et les 40 dernières bougies.
+Sois sélectif mais juste : rejette les trades médiocres, accepte les bons. Ne modifie pas l'entrée, le SL ni les TP.
+Réponds UNIQUEMENT avec un objet JSON valide, en français, sans texte autour :
+{"decision": "PRENDRE" ou "EVITER", "confiance": entier de 1 à 10, "resume": "une phrase", "raisons": ["raison 1", "raison 2", "raison 3"], "vigilance": "le principal point à surveiller pendant le trade"}"""
+
+
+def ask_claude(png, context, t, tf, cfg):
+    key = (os.getenv("ANTHROPIC_API_KEY") or "").strip()
+    if not key:
+        return None, "clé ANTHROPIC_API_KEY absente"
+    side = "ACHAT (long)" if t["dir"] == 1 else "VENTE (short)"
+    trade_txt = (
+        f"Trade proposé : {side} XAUUSD {tf}\n"
+        f"Déclencheur : {t['trigger']} · score de confluence {t['score']}/5 "
+        f"(tendance UT sup., EMA 50/200, ADX, RSI, volume : {['oui' if c else 'non' for c in t['checks']]})\n"
+        f"Entrée {px(t['entry'])} · SL {px(t['sl0'])} (risque {t['risk']:.2f} $ = 1R) · "
+        f"TP1 {px(t['tp1'])} (1R) · TP2 {px(t['tp2'])} (2R) · TP3 {px(t['tp3'])} (3R)\n\n"
+        f"Contexte de marché :\n{context}"
+    )
+    content = []
+    if png:
+        import base64
+
+        content.append({"type": "image", "source": {"type": "base64", "media_type": "image/png",
+                                                     "data": base64.b64encode(png).decode()}})
+    content.append({"type": "text", "text": trade_txt})
+    body = json.dumps({
+        "model": cfg.get("ai_model", "claude-sonnet-5-5"),
+        "max_tokens": 700,
+        "system": SYSTEM_PROMPT,
+        "messages": [{"role": "user", "content": content}],
+    }).encode()
+    req = urllib.request.Request(
+        "https://api.anthropic.com/v1/messages", data=body,
+        headers={"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=90) as r:
+            resp = json.loads(r.read().decode())
+        text = "".join(b.get("text", "") for b in resp.get("content", []) if b.get("type") == "text")
+        verdict = json.loads(text[text.find("{"): text.rfind("}") + 1])
+        verdict["decision"] = str(verdict.get("decision", "")).upper()
+        verdict["confiance"] = int(verdict.get("confiance", 0))
+        return verdict, None
+    except urllib.error.HTTPError as e:
+        return None, f"API Claude : erreur {e.code} {e.read().decode(errors='ignore')[:300]}"
+    except Exception as e:  # noqa: BLE001
+        return None, f"API Claude : {e}"
+
+
+def format_verdict(v):
+    ok = v["decision"] == "PRENDRE"
+    lines = [f"🧠 *Analyse Claude : {'✅ PRENDRE' if ok else '🚫 ÉVITER'}* · confiance {v['confiance']}/10",
+             v.get("resume", "")]
+    lines += [f"• {r}" for r in v.get("raisons", [])[:4]]
+    if v.get("vigilance"):
+        lines.append(f"⚠️ À surveiller : {v['vigilance']}")
+    return "\n".join(lines)
+
+
+def send_photo(png, caption=""):
+    token = (os.getenv("TELEGRAM_TOKEN") or "").strip()
+    chat = (os.getenv("TELEGRAM_CHAT_ID") or "").strip()
+    if not (token and chat and png):
+        if png:
+            path = os.path.join(HERE, "dernier_signal.png")
+            open(path, "wb").write(png)
+            print(f"(mode test : graphique enregistré dans {path})")
+        return
+    boundary = "----confluencebot" + str(int(time.time() * 1000))
+    parts = []
+    for k, v in (("chat_id", chat), ("caption", caption[:1000])):
+        parts.append(f"--{boundary}\r\nContent-Disposition: form-data; name=\"{k}\"\r\n\r\n{v}\r\n".encode())
+    parts.append(f"--{boundary}\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"signal.png\"\r\n"
+                 "Content-Type: image/png\r\n\r\n".encode() + png + b"\r\n")
+    parts.append(f"--{boundary}--\r\n".encode())
+    req = urllib.request.Request(
+        f"https://api.telegram.org/bot{token}/sendPhoto", data=b"".join(parts),
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            print("Telegram : graphique envoyé" if r.status == 200 else f"Telegram : graphique, statut {r.status}")
+    except Exception as e:  # noqa: BLE001
+        print(f"Telegram : graphique non envoyé ({e})")
+
+
+def review_signal(df, x, t, tf, cfg, source, state):
+    """Décide si un signal est envoyé. Retourne (décision, message envoyé ou non)."""
+    tid = f"{tf}|{t['opened'].isoformat()}"
+    ev = dict(time=t["opened"], type="entry", trade=t)
+    base_msg = format_event(ev, tf, cfg, source)
+    last = df.index[-1]
+
+    # stop journalier : seulement sur les trades réellement envoyés
+    if cfg.get("daily_stop", True):
+        day = ny_day(pd.DatetimeIndex([last]))[0]
+        day_r = sum(j["r"] for j in state["journal"] if j.get("ok", True) and j["tf"] == tf
+                    and ny_day(pd.DatetimeIndex([pd.Timestamp(j["t"])]))[0] == day)
+        if day_r <= -cfg.get("daily_stop_r", 3.0):
+            print(f"{tf} : signal ignoré, stop journalier atteint ({day_r:+.2f}R)")
+            return "STOP"
+
+    news, block = news_around(last)
+    if cfg.get("news_filter", True) and block and abs(block[1]) <= cfg.get("news_block_minutes", 30):
+        print(f"{tf} : signal bloqué par l'annonce « {block[0]} »")
+        if cfg.get("send_rejected", False):
+            send(f"🚫 Signal {tf} ignoré : annonce USD à fort impact « {block[0]} » toute proche.")
+        return "NEWS"
+
+    png = chart_png(df, x, t, tf, cfg)
+    if not cfg.get("ai_review", True):
+        send_photo(png, f"Signal {tf}")
+        send(base_msg)
+        return "SANS_IA"
+
+    verdict, err = ask_claude(png, market_context(df, x, t, tf, news), t, tf, cfg)
+    if verdict is None:
+        print(f"{tf} : {err}")
+        if cfg.get("if_ai_fails", "send") == "send":
+            send_photo(png, f"Signal {tf}")
+            send(base_msg + f"\n\n⚠️ Analyse Claude indisponible ({err[:120]}). Vérifie le graphique toi-même.")
+            return "SANS_IA"
+        return "ERREUR_IA"
+
+    approved = verdict["decision"] == "PRENDRE" and verdict["confiance"] >= cfg.get("ai_min_confidence", 6)
+    print(f"{tf} : Claude → {verdict['decision']} {verdict['confiance']}/10 · {verdict.get('resume', '')}")
+    if approved:
+        send_photo(png, f"{'ACHAT' if t['dir'] == 1 else 'VENTE'} XAUUSD {tf} · confiance {verdict['confiance']}/10")
+        send(base_msg + "\n\n" + format_verdict(verdict))
+        return "PRENDRE"
+    if cfg.get("send_rejected", False):
+        send(f"🚫 Signal {'ACHAT' if t['dir'] == 1 else 'VENTE'} {tf} rejeté\n" + format_verdict(verdict))
+    return "EVITER"
+
+
 # ───────────────────────────── bilan de la semaine ─────────────────────────────
 def week_id(ts):
     t = ts.tz_convert(NY) + pd.Timedelta(hours=6)  # la séance du dimanche soir compte pour la semaine suivante
@@ -450,40 +805,46 @@ def week_id(ts):
 
 
 def weekly_report(state, cfg, week):
-    trades = [j for j in state.get("journal", []) if j["week"] == week]
+    allw = [j for j in state.get("journal", []) if j["week"] == week]
+    trades = [j for j in allw if j.get("ok", True)]
+    rejected = [j for j in allw if not j.get("ok", True)]
     risk_usd = cfg["account_size"] * cfg["risk_percent"] / 100
     lines = [f"📊 *Bilan de la semaine {week}* — {cfg.get('symbol_name', 'XAUUSD')}"]
     if not trades:
-        lines.append("Aucun trade clôturé cette semaine.")
-        return "\n".join(lines)
-    best = None
-    for tf in cfg["timeframes"]:
-        tt = [j for j in trades if j["tf"] == tf]
-        if not tt:
-            lines.append(f"\n*{tf}* : aucun trade")
-            continue
-        g = [j["r"] for j in tt if j["r"] > 1e-4]
-        p = [j["r"] for j in tt if j["r"] < -1e-4]
-        be = len(tt) - len(g) - len(p)
-        net = sum(j["r"] for j in tt)
-        best = (tf, net) if best is None or net > best[1] else best
-        lines.append(
-            f"\n*{tf}* : {len(tt)} trades ({len(g)} G / {len(p)} P / {be} BE)\n"
-            f"   R gagnés {sum(g):+.2f} · R perdus {sum(p):.2f} · net *{net:+.2f}R*"
-        )
-    g_all = sum(j["r"] for j in trades if j["r"] > 1e-4)
-    p_all = sum(j["r"] for j in trades if j["r"] < -1e-4)
-    n_win = sum(1 for j in trades if j["r"] > 1e-4)
-    net_all = g_all + p_all
-    lines += [
-        "\n━━━━━━━━━━",
-        f"*Total* : {len(trades)} trades · réussite {n_win / len(trades) * 100:.0f} %",
-        f"R gagnés : *{g_all:+.2f}R*",
-        f"R perdus : *{p_all:.2f}R*",
-        f"Net : *{net_all:+.2f}R*  ≈ {net_all * risk_usd:+.2f} $ (à {risk_usd:.0f} $ de risque/trade)",
-    ]
-    if best is not None:
-        lines.append(f"Meilleure unité de temps : {best[0]} ({best[1]:+.2f}R)")
+        lines.append("Aucun trade envoyé et clôturé cette semaine.")
+    else:
+        best = None
+        for tf in cfg["timeframes"]:
+            tt = [j for j in trades if j["tf"] == tf]
+            if not tt:
+                lines.append(f"\n*{tf}* : aucun trade")
+                continue
+            g = [j["r"] for j in tt if j["r"] > 1e-4]
+            p = [j["r"] for j in tt if j["r"] < -1e-4]
+            be = len(tt) - len(g) - len(p)
+            net = sum(j["r"] for j in tt)
+            best = (tf, net) if best is None or net > best[1] else best
+            lines.append(
+                f"\n*{tf}* : {len(tt)} trades ({len(g)} G / {len(p)} P / {be} BE)\n"
+                f"   R gagnés {sum(g):+.2f} · R perdus {sum(p):.2f} · net *{net:+.2f}R*"
+            )
+        g_all = sum(j["r"] for j in trades if j["r"] > 1e-4)
+        p_all = sum(j["r"] for j in trades if j["r"] < -1e-4)
+        n_win = sum(1 for j in trades if j["r"] > 1e-4)
+        net_all = g_all + p_all
+        lines += [
+            "\n━━━━━━━━━━",
+            f"*Total* : {len(trades)} trades · réussite {n_win / len(trades) * 100:.0f} %",
+            f"R gagnés : *{g_all:+.2f}R*",
+            f"R perdus : *{p_all:.2f}R*",
+            f"Net : *{net_all:+.2f}R*  ≈ {net_all * risk_usd:+.2f} $ (à {risk_usd:.0f} $ de risque/trade)",
+        ]
+        if best is not None:
+            lines.append(f"Meilleure unité de temps : {best[0]} ({best[1]:+.2f}R)")
+    if rejected:
+        rr = sum(j["r"] for j in rejected)
+        verdict = "✅ Claude a eu raison de les écarter" if rr < 0 else "⚠️ ces trades auraient rapporté : à surveiller"
+        lines.append(f"\n🚫 Signaux écartés (Claude / annonces) : {len(rejected)} → auraient fait *{rr:+.2f}R*\n{verdict}")
     return "\n".join(lines)
 
 
@@ -504,25 +865,34 @@ def load_state():
         try:
             s = json.load(open(STATE_FILE))
             if isinstance(s, dict) and "last" in s:
+                s.setdefault("journal", [])
+                s.setdefault("decisions", {})
                 return s
         except Exception:  # noqa: BLE001
             pass
-    return {"last": {}, "journal": [], "last_report": None}
+    return {"last": {}, "journal": [], "last_report": None, "decisions": {}}
 
 
 def save_state(state):
     cutoff = (pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=90)).isoformat()
     state["journal"] = [j for j in state["journal"] if j["t"] >= cutoff]
+    keep = sorted(state["decisions"])[-500:]
+    state["decisions"] = {k: state["decisions"][k] for k in keep}
     with open(STATE_FILE, "w") as f:
         json.dump(state, f, indent=1)
 
 
+SENT_DECISIONS = ("PRENDRE", "SANS_IA")
+
+
 def run_once(cfg, state):
     if not state["last"]:
+        ia = "avec analyse Claude avant chaque signal" if cfg.get("ai_review", True) else "sans analyse Claude"
         send(
-            f"🤖 Bot {cfg.get('symbol_name', 'XAUUSD')} démarré — unités de temps : {', '.join(cfg['timeframes'])}.\n"
-            "Tu recevras chaque signal, chaque TP/SL touché et le bilan du vendredi soir."
+            f"🤖 Bot {cfg.get('symbol_name', 'XAUUSD')} démarré — unités de temps : {', '.join(cfg['timeframes'])}, {ia}.\n"
+            "Tu recevras les signaux validés, chaque TP/SL touché et le bilan du vendredi soir."
         )
+    sim_cfg = dict(cfg, daily_stop=False)  # le stop journalier est géré sur les trades réellement envoyés
     for tf in cfg["timeframes"]:
         if tf not in TIMEFRAMES:
             print(f"{tf} : unité de temps non gérée ({list(TIMEFRAMES)})")
@@ -534,7 +904,7 @@ def run_once(cfg, state):
                 print(f"{tf} : pas assez d'historique ({len(df)} bougies)")
                 continue
             x = compute(df, cfg, HTF[tf])
-            events, open_trade = simulate(df, x, cfg)
+            events, open_trade = simulate(df, x, sim_cfg)
         except Exception as e:  # noqa: BLE001
             print(f"{tf} : ignoré ({e})")
             continue
@@ -542,18 +912,41 @@ def run_once(cfg, state):
         last_bar = df.index[-1]
         prev = state["last"].get(tf)
         if prev is None:
-            if open_trade is not None:  # premier passage : on ne renvoie pas l'historique
+            if open_trade is not None:  # premier passage : on signale le trade en cours sans le réanalyser
+                tid = f"{tf}|{open_trade['opened'].isoformat()}"
+                state["decisions"][tid] = "SANS_IA"
                 ev = dict(time=open_trade["opened"], type="entry", trade=open_trade)
-                send("(trade déjà en cours)\n" + format_event(ev, tf, cfg, source))
+                send("(trade déjà en cours au démarrage, non analysé)\n" + format_event(ev, tf, cfg, source))
         else:
             for e in [e for e in events if e["time"] > pd.Timestamp(prev)][-10:]:
-                send(format_event(e, tf, cfg, source))
-                if e["type"] == "exit":
-                    tr = e["trade"]
-                    state["journal"].append(
-                        dict(t=e["time"].isoformat(), week=week_id(e["time"]), tf=tf, dir=tr["dir"],
-                             r=round(tr["realized"], 4), kind=e["kind"])
-                    )
+                tr = e.get("trade", {})
+                tid = f"{tf}|{tr['opened'].isoformat()}" if tr else None
+                if e["type"] == "entry":
+                    # on n'analyse que si le trade est encore ouvert (sinon le bot était en retard)
+                    late = not (open_trade and tr["opened"] == open_trade["opened"])
+                    if late:
+                        state["decisions"][tid] = "TROP_TARD"
+                        print(f"{tf} : signal du {hhmm(e['time'])} déjà terminé, non envoyé")
+                    else:
+                        state["decisions"][tid] = review_signal(df, x, open_trade, tf, cfg, source, state)
+                elif e["type"] == "exit":
+                    dec = state["decisions"].get(tid)
+                    if dec in SENT_DECISIONS:
+                        send(format_event(e, tf, cfg, source))
+                    if dec in SENT_DECISIONS or dec in ("EVITER", "NEWS"):
+                        state["journal"].append(
+                            dict(t=e["time"].isoformat(), week=week_id(e["time"]), tf=tf, dir=tr["dir"],
+                                 r=round(tr["realized"], 4), kind=e["kind"], ok=dec in SENT_DECISIONS, dec=dec)
+                        )
+                    if dec in SENT_DECISIONS and cfg.get("daily_stop", True):
+                        day = ny_day(pd.DatetimeIndex([e["time"]]))[0]
+                        day_r = sum(j["r"] for j in state["journal"] if j.get("ok", True) and j["tf"] == tf
+                                    and ny_day(pd.DatetimeIndex([pd.Timestamp(j["t"])]))[0] == day)
+                        if day_r <= -cfg.get("daily_stop_r", 3.0) and day_r - tr["realized"] > -cfg.get("daily_stop_r", 3.0):
+                            send(f"⛔ XAUUSD {tf} : stop journalier atteint ({day_r:+.2f}R). Plus de signaux aujourd'hui sur cette unité de temps.")
+                elif e["type"] in ("tp1", "tp2"):
+                    if state["decisions"].get(tid) in SENT_DECISIONS:
+                        send(format_event(e, tf, cfg, source))
         state["last"][tf] = last_bar.isoformat()
         print(f"{tf} : ok · dernière bougie {hhmm(last_bar)} · {source}"
               + (f" · trade en cours ({'ACHAT' if open_trade['dir'] == 1 else 'VENTE'})" if open_trade else ""))
