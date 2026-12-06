@@ -41,5 +41,25 @@
   "send_rejected": false,
   "if_ai_fails": "send",
   "news_filter": true,
-  "news_block_minutes": 30
+  "news_block_minutes": 30,
+  "orb_trigger": true,
+  "orb_minutes": 15,
+  "orb_window_minutes": 120,
+  "time_machine": true,
+  "tm_simulations": 10000,
+  "tm_horizon_hours": 8,
+  "tm_window_minutes": 60,
+  "tm_min_tp1_percent": 0,
+  "oz_per_lot": 100,
+  "lot_step": 0.01,
+  "min_lot": 0.01,
+  "min_reward_risk": 1.5,
+  "min_stop_usd": 1.0,
+  "entry_window_paris": [
+    "00:00",
+    "24:00"
+  ],
+  "max_trades_per_day": 20,
+  "friday_last_entry_ny": "15:00",
+  "friday_close_warning_ny": "16:30"
 }

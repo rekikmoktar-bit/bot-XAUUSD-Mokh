@@ -13,12 +13,20 @@
 
 Les signaux tombant à moins de 30 minutes d'une annonce USD à fort impact (CPI, NFP, FOMC…) sont bloqués automatiquement.
 
+## Nouveautés v2 (outils du pack « Day Trader skill », adaptés à l'or)
+- **⏳ Time Machine** : avant l'envoi, chaque signal est rejoué 10 000 fois sur les 8 heures suivantes, avec les bougies passées du même moment de la journée. Le message indique la probabilité que le TP1, le TP2 ou le TP3 soit touché avant le SL, et rappelle l'historique des signaux passés de même sens. C'est une simulation, pas une prédiction. Claude la reçoit aussi dans son analyse.
+- **🛡️ Contrôle du risque PASS / BLOCK** : un trade qui dépasse tes limites n'est jamais envoyé. La taille est arrondie au lot (0,01), et le trade est bloqué si même 0,01 lot ferait perdre plus que ton risque max, si le gain:risque moyen est trop faible, si le stop est trop serré pour le spread, ou s'il reste moins de 2 heures avant la fermeture du vendredi. La fenêtre horaire et le nombre de trades par jour existent aussi, mais sont désactivés par défaut.
+- **📐 Cassure du range d'ouverture** : nouveau déclencheur, la 1re bougie qui CLÔTURE au-dessus du haut (ou sous le bas) des 15 premières minutes de Londres (08:00) ou de New York (09:30), dans les 2 heures suivantes.
+- **📰 Titres de presse sur l'or** (Yahoo Finance) transmis à Claude, comme des pistes et non comme des faits.
+- **⏰ Rappel du vendredi** à 16:30 (New York) si un trade envoyé est encore ouvert.
+- Le bilan du vendredi indique pourquoi les signaux ont été écartés (Claude, annonces, risque) et ce qu'ils auraient donné.
+
 ---
 
 ## Si tu as déjà installé la version précédente sur GitHub
-1. Remplace **bot.py**, **config.json** et **requirements.txt** : **Add file → Upload files**, glisse les 3 fichiers, puis **Commit changes**. GitHub remplace les anciens.
-2. Remplace le contenu de `.github/workflows/bot.yml` : clique sur le fichier, puis sur le ✏️ crayon, colle le nouveau contenu, puis **Commit changes**.
-3. Ajoute la clé API de Claude (étape A ci-dessous).
+1. Remplace **bot.py**, **config.json** et **README.md** : **Add file → Upload files**, glisse les 3 fichiers, puis **Commit changes**. GitHub remplace les anciens. Ne touche pas à **state.json**.
+2. Remplace le contenu de `.github/workflows/bot.yml` : clique sur le fichier, puis sur le ✏️ crayon, colle le nouveau contenu, puis **Commit changes**. Il contient maintenant la ligne `ANTHROPIC_API_KEY` : sans elle, Claude n'analyse jamais les signaux.
+3. Vérifie que le secret `ANTHROPIC_API_KEY` existe (étape A ci-dessous).
 
 ---
 
@@ -60,6 +68,15 @@ Tu dois maintenant avoir **3 secrets** : `TELEGRAM_TOKEN`, `TELEGRAM_CHAT_ID` et
 | `"timeframes"` | `["5m", "15m"]` |
 | `"min_score"` | score minimum de l'indicateur avant analyse. À 3, Claude a plus de signaux à trier |
 | `"account_size"`, `"risk_percent"` | servent au calcul du risque en $ et de la taille de position |
+| `"orb_trigger"`, `"orb_minutes"`, `"orb_window_minutes"` | cassure du range d'ouverture : `true`/`false`, durée du range (15 min), fenêtre de cassure (120 min) |
+| `"time_machine"`, `"tm_simulations"`, `"tm_horizon_hours"` | Time Machine : `true`/`false`, nombre de séances simulées (10 000), horizon (8 h) |
+| `"tm_min_tp1_percent"` | 0 = la Time Machine informe seulement · par ex. 45 = n'envoie pas un signal dont le TP1 sort avant le SL dans moins de 45 % des simulations |
+| `"oz_per_lot"`, `"lot_step"`, `"min_lot"` | taille de ton broker : 100 oz par lot, pas de 0,01, minimum 0,01 |
+| `"min_reward_risk"` | gain:risque moyen minimum avec tes TP partiels (1,5 par défaut ; tes réglages donnent 2,01) |
+| `"min_stop_usd"` | stop minimum en $ (1 $), sinon le spread le déclenche |
+| `"entry_window_paris"` | fenêtre d'entrée, par ex. `["08:00", "22:00"]` · `["00:00", "24:00"]` = toute la journée (défaut) |
+| `"max_trades_per_day"` | nombre max de trades envoyés par jour (20 par défaut) |
+| `"friday_last_entry_ny"`, `"friday_close_warning_ny"` | plus de nouveaux trades le vendredi après 15:00 (New York) · rappel de fermeture à 16:30 |
 
 ## Bon à savoir
 - **Une seule position par unité de temps.** Quand Claude écarte un signal, le bot le suit quand même « à blanc » jusqu'à sa clôture, pour le bilan. Pendant ce temps, aucun nouveau signal n'est proposé sur cette unité de temps.
