@@ -5,5 +5,7 @@
  },
  "journal": [],
  "last_report": "2026-S49",
- "decisions": {}
+ "decisions": {},
+ "version": "2.0-daytrader",
+ "warned": []
 }
