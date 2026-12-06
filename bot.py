@@ -25,6 +25,7 @@ Utilisation :
   python bot.py            -> une vérification puis s'arrête (utilisé par GitHub)
   python bot.py --loop     -> tourne en continu, vérifie chaque minute
   python bot.py --bilan    -> envoie tout de suite le bilan de la semaine en cours
+  python bot.py --test     -> bilan de santé complet (aussi en envoyant /test au bot sur Telegram)
 
 Secrets (variables d'environnement) : TELEGRAM_TOKEN, TELEGRAM_CHAT_ID, ANTHROPIC_API_KEY
 
@@ -1274,13 +1275,191 @@ def run_once(cfg, state):
         state["last"][tf] = last_bar.isoformat()
         print(f"{tf} : ok · dernière bougie {hhmm(last_bar)} · {source}"
               + (f" · trade en cours ({'ACHAT' if open_trade['dir'] == 1 else 'VENTE'})" if open_trade else ""))
+    check_commands(cfg, state)
     maybe_weekly_report(state, cfg)
     save_state(state)
+
+
+def run_test(cfg, state=None):
+    """Bilan de santé complet sur les prix actuels, déclenché par /test sur Telegram (ou python bot.py --test).
+    Vérifie Telegram, les données, les indicateurs, la Time Machine, le contrôle du risque, le calendrier,
+    les titres de presse et Claude (sur un FAUX signal clairement marqué TEST). N'ouvre aucun trade."""
+    ok_list, lines = [], []
+
+    def item(ok, name, detail=""):
+        ok_list.append(ok)
+        icon = "✅" if ok is True else ("⚠️" if ok is None else "❌")
+        lines.append(f"{icon} {name}" + (f" : {detail}" if detail else ""))
+
+    send("🧪 *Test lancé* : je vérifie toutes les fonctionnalités, réponse complète dans un instant…")
+    item(True, "Telegram", "le bot peut t'écrire et lire tes commandes")
+
+    tf = cfg["timeframes"][-1]
+    df = x = events = None
+    for t_ in cfg["timeframes"]:
+        try:
+            raw, source = fetch(t_, cfg)
+            d_ = prepare(raw, t_)
+            age = (pd.Timestamp.now(tz="UTC") - d_.index[-1]).total_seconds() / 60
+            fresh = age < 30
+            ny = pd.Timestamp.now(tz="UTC").tz_convert(NY)
+            closed = not spot_open_mask(pd.DatetimeIndex([pd.Timestamp.now(tz="UTC")]))[0]
+            detail = f"{source} · dernière bougie {hhmm(d_.index[-1])} · {len(d_)} bougies"
+            if closed:
+                detail += " (marché fermé, normal)"
+            item(True if (fresh or closed) else None, f"Prix {t_}", detail + ("" if fresh or closed else f" · ⚠️ en retard de {age:.0f} min"))
+            if t_ == tf:
+                df = d_
+        except Exception as e:  # noqa: BLE001
+            item(False, f"Prix {t_}", str(e)[:150])
+
+    t = None
+    if df is not None and len(df) >= cfg["ema_slow"] + 50:
+        try:
+            x = compute(df, cfg, HTF[tf])
+            events, open_trade = simulate(df, x, dict(cfg, daily_stop=False))
+            n_sig = sum(1 for e in events if e["type"] == "entry")
+            n_orb = sum(1 for e in events if e["type"] == "entry" and e["trade"]["trigger"].startswith("ORB"))
+            row = x.iloc[-1]
+            item(True, f"Indicateur Confluence Pro {tf}",
+                 f"score live ACHAT {int(row['scoreL'])}/5 · VENTE {int(row['scoreS'])}/5 · {n_sig} signaux sur l'historique"
+                 f" dont {n_orb} cassures du range d'ouverture"
+                 + (f" · trade en cours ({'ACHAT' if open_trade['dir'] == 1 else 'VENTE'})" if open_trade else ""))
+            last = df.index[-1]
+            d = 1 if row["scoreL"] >= row["scoreS"] else -1
+            e, atr = float(df["Close"].iloc[-1]), float(row["atr"])
+            sl = float(row["structL"] if d == 1 else row["structS"])
+            if abs(e - sl) > cfg["max_sl_atr"] * atr or (sl - e) * d >= 0:
+                sl = e - d * cfg["atr_stop"] * atr
+            if abs(e - sl) < 0.5 * atr:
+                sl = e - d * 0.5 * atr
+            risk = abs(e - sl)
+            p3 = 1 - cfg["tp1_percent"] / 100 - min(cfg["tp2_percent"], 100 - cfg["tp1_percent"]) / 100
+            t = dict(dir=d, entry=e, stop=sl, sl0=sl, risk=risk, tp1=e + d * cfg["tp1_r"] * risk,
+                     tp2=e + d * cfg["tp2_r"] * risk, tp3=e + d * cfg["tp3_r"] * risk, hit1=False, hit2=False,
+                     remaining=1.0, realized=0.0, stop_r=-1.0, has_tp3=p3 > 1e-4, opened=last, trigger="Pullback",
+                     score=int(row["scoreL"] if d == 1 else row["scoreS"]),
+                     checks=[bool(row[k + ("L" if d == 1 else "S")]) for k in ("c1", "c2", "c3", "c4")] + [bool(row["c5"])])
+        except Exception as e:  # noqa: BLE001
+            item(False, "Indicateur Confluence Pro", str(e)[:150])
+    elif df is not None:
+        item(False, "Indicateur Confluence Pro", f"pas assez de bougies ({len(df)})")
+
+    tm_txt, risk_txt = "", ""
+    if t is not None:
+        try:
+            tm = time_machine(df, t, tf, cfg, events)
+            mc = tm["mc"]
+            tm_txt = format_tm(tm, t, tf)
+            item(True if mc else None, "Time Machine",
+                 f"{tm['n_sims']} séances simulées · TP1 avant SL {mc['tp1'] * 100:.0f} %" if mc else "pas assez d'historique")
+        except Exception as e:  # noqa: BLE001
+            item(False, "Time Machine", str(e)[:150])
+        try:
+            passed, risk_txt = risk_check(t, tf, cfg, state or {"decisions": {}, "journal": []}, df.index[-1])
+            ps = position_size(t, cfg)
+            item(True, "Contrôle du risque", f"{'PASS' if passed else 'BLOCK'} sur le faux signal · taille {ps['lots']:.2f} lot")
+        except Exception as e:  # noqa: BLE001
+            item(False, "Contrôle du risque", str(e)[:150])
+
+    try:
+        cal = fetch_news()
+        item(True if cal else None, "Calendrier économique USD", f"{len(cal)} annonces cette semaine" if cal else "indisponible (le filtre d'annonces ne bloquera rien)")
+    except Exception as e:  # noqa: BLE001
+        item(None, "Calendrier économique USD", str(e)[:120])
+    heads = gold_headlines()
+    item(True if heads else None, "Titres de presse sur l'or", f"{len(heads)} titres sur 12 h" if heads else "aucun titre récent ou flux indisponible (pas grave)")
+
+    verdict, png = None, None
+    if not (os.getenv("ANTHROPIC_API_KEY") or "").strip():
+        item(False, "Claude", "clé ANTHROPIC_API_KEY absente : vérifie le secret sur GitHub et .github/workflows/bot.yml")
+    elif t is None:
+        item(False, "Claude", "pas testé (pas de faux signal à analyser)")
+    else:
+        news, _ = news_around(df.index[-1])
+        png = chart_png(df, x, t, tf, cfg)
+        verdict, err = ask_claude(png, market_context(df, x, t, tf, news, tm_txt), t, tf, cfg)
+        if verdict is None:
+            item(False, "Claude", err[:200])
+        else:
+            item(True, f"Claude ({cfg.get('ai_model', 'claude-sonnet-5-5')})",
+                 f"a analysé le faux signal : {verdict['decision']} {verdict['confiance']}/10")
+
+    item(True, "Réglages", f"{', '.join(cfg['timeframes'])} · capital {cfg['account_size']:g} $ · risque {cfg['risk_percent']:g} % "
+                           f"· Claude {'activé' if cfg.get('ai_review', True) else 'désactivé'} · version {BOT_VERSION}")
+    if state is not None:
+        sent = sum(1 for v in state.get("decisions", {}).values() if v in SENT_DECISIONS)
+        item(True, "Mémoire du bot", f"{sent} signaux envoyés · {len(state.get('journal', []))} trades au journal")
+
+    n_bad = sum(1 for o in ok_list if o is False)
+    n_warn = sum(1 for o in ok_list if o is None)
+    head = ("🟢 *Tout fonctionne*" if not n_bad and not n_warn else
+            "🟡 *Tout fonctionne, avec des avertissements*" if not n_bad else
+            f"🔴 *{n_bad} problème(s) trouvé(s)*")
+    send(f"🧪 *Résultat du test* — {hhmm(pd.Timestamp.now(tz='UTC'))}\n{head}\n\n" + "\n".join(lines))
+    if t is not None:
+        if png:
+            send_photo(png, "🧪 TEST : graphique envoyé à Claude (faux signal)")
+        extra = "\n\n".join(s_ for s_ in (tm_txt, risk_txt) if s_)
+        msg = format_event(dict(time=df.index[-1], type="entry", trade=t), tf, cfg, "test")
+        send("🧪 *FAUX signal de test sur les prix actuels : ne pas trader*\n" + msg + "\n\n" + extra
+             + ("\n\n" + format_verdict(verdict) if verdict else ""))
+
+
+# ───────────────────────────── commandes Telegram (/test, /aide) ─────────────────────────────
+HELP = ("🤖 *Commandes du bot XAUUSD*\n"
+        "/test : vérifie toutes les fonctionnalités (prix, indicateur, Time Machine, risque, annonces, Claude)\n"
+        "/bilan : bilan de la semaine en cours\n"
+        "/aide : cette liste\n"
+        "Le bot se lance toutes les 5 minutes : la réponse arrive dans les 5 minutes.")
+
+
+def check_commands(cfg, state):
+    """Lit les messages envoyés au bot depuis le dernier passage et répond aux commandes de TON chat uniquement."""
+    token = (os.getenv("TELEGRAM_TOKEN") or "").strip()
+    chat = (os.getenv("TELEGRAM_CHAT_ID") or "").strip()
+    if not (token and chat):
+        return
+    try:
+        q = urllib.parse.urlencode({"offset": state.get("tg_offset", 0), "timeout": 0,
+                                    "allowed_updates": json.dumps(["message"])})
+        with urllib.request.urlopen(f"https://api.telegram.org/bot{token}/getUpdates?{q}", timeout=30) as r:
+            updates = json.loads(r.read().decode()).get("result", [])
+    except Exception as e:  # noqa: BLE001
+        print(f"Telegram : lecture des commandes impossible ({e})")
+        return
+    now = time.time()
+    todo = []
+    for u in updates:
+        state["tg_offset"] = u["update_id"] + 1
+        m = u.get("message") or {}
+        if str(m.get("chat", {}).get("id")) != chat:
+            continue  # seulement toi : les autres chats sont ignorés
+        if now - m.get("date", 0) > 30 * 60:
+            continue  # message trop ancien : on ne rejoue pas de vieilles commandes
+        cmd = (m.get("text") or "").strip().lower().split("@")[0]
+        if cmd in ("/test", "test"):
+            todo.append("test")
+        elif cmd in ("/bilan", "bilan"):
+            todo.append("bilan")
+        elif cmd in ("/aide", "aide", "/help", "/start"):
+            todo.append("aide")
+    for c in dict.fromkeys(todo):  # une seule fois chaque commande
+        print(f"Commande Telegram : /{c}")
+        if c == "test":
+            run_test(cfg, state)
+        elif c == "bilan":
+            maybe_weekly_report(state, cfg, force=True)
+        else:
+            send(HELP)
 
 
 def main():
     args = set(sys.argv[1:])
     state = load_state()
+    if "--test" in args:
+        run_test(json.load(open(CONFIG_FILE)), state)
+        return
     if "--bilan" in args:
         maybe_weekly_report(state, json.load(open(CONFIG_FILE)), force=True)
         return

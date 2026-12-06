@@ -21,6 +21,14 @@ Les signaux tombant à moins de 30 minutes d'une annonce USD à fort impact (CPI
 - **⏰ Rappel du vendredi** à 16:30 (New York) si un trade envoyé est encore ouvert.
 - Le bilan du vendredi indique pourquoi les signaux ont été écartés (Claude, annonces, risque) et ce qu'ils auraient donné.
 
+## Commandes Telegram
+Écris-les à ton bot. Il répond dans les 5 minutes, à son prochain passage, et seulement à toi : les autres chats sont ignorés.
+- **/test** : vérifie toutes les fonctionnalités (Telegram, prix 5m et 15m, indicateur, Time Machine, contrôle du risque, calendrier, titres de presse, Claude) et répond 🟢, 🟡 ou 🔴 avec le détail. Il envoie aussi un **FAUX signal** sur les prix actuels, analysé par Claude, clairement marqué TEST : ne le trade pas.
+- **/bilan** : bilan de la semaine en cours.
+- **/aide** : liste des commandes.
+
+Le même test se lance aussi depuis GitHub : **Actions → Bot XAUUSD → Run workflow**, coche la case **Test**, puis **Run workflow**.
+
 ---
 
 ## Si tu as déjà installé la version précédente sur GitHub
