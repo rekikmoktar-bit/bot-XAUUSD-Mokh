@@ -38,7 +38,7 @@
   "ai_review": true,
   "ai_model": "claude-sonnet-5-5",
   "ai_min_confidence": 6,
-  "send_rejected": false,
+  "send_rejected": true,
   "if_ai_fails": "send",
   "news_filter": true,
   "news_block_minutes": 30,
