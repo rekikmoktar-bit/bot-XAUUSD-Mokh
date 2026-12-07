@@ -1,9 +1,9 @@
 {
  "last": {
-  "5m": "2026-12-07T21:55:00+00:00",
+  "5m": "2026-12-07T23:00:00+00:00",
   "15m": "2026-12-07T21:45:00+00:00",
   "15m|ob": "2026-12-07T21:45:00+00:00",
-  "5m|ob": "2026-12-07T21:55:00+00:00"
+  "5m|ob": "2026-12-07T23:00:00+00:00"
  },
  "journal": [
   {
@@ -79,7 +79,7 @@
    "trigger": "Mur acheteur \u00e0 3 754.14\u20133 754.69 (4.5\u00d7 la taille moyenne)",
    "detail": "Carnet Kraken PAXG/USD (3 lectures) : d\u00e9s\u00e9quilibre +33 % (acheteurs 41.1 oz / vendeurs 19.1 oz \u00e0 \u00b14.40 $) \u00b7 delta 15 min +0.05 oz sur 0.10 oz \u00e9chang\u00e9es \u00b7 spread 0.81 $ \u00b7 murs acheteurs : 3 754.14 (4.5\u00d7), 3 753.04 (5.0\u00d7) \u00b7 murs vendeurs : aucun"
   },
-  "checked": "2026-12-07T21:55:00+00:00",
+  "checked": "2026-12-07T23:00:00+00:00",
   "last_signal": "2026-12-07T21:50:00+00:00"
  }
 }
