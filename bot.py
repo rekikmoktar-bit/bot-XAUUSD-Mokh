@@ -219,11 +219,177 @@ def compute(df, cfg, htf_rule):
 
     x["structL"] = l.rolling(cfg["sl_lookback"]).min() - cfg["sl_buffer_atr"] * x["atr"]
     x["structS"] = h.rolling(cfg["sl_lookback"]).max() + cfg["sl_buffer_atr"] * x["atr"]
+    add_ob_signals(df, x, cfg)
     return x
 
 
+def add_ob_signals(df, x, cfg):
+    """Méthode Smart Money (order blocks), bougie par bougie, sans regarder le futur :
+    1. Structure : sommets/creux confirmés (fractales de `ob_swing` bougies de chaque côté).
+    2. Une clôture au-delà du dernier sommet (creux) = cassure de structure : BOS, ou CHoCH si elle inverse la tendance.
+    3. L'order block = la dernière bougie opposée (baissière pour un achat) avant l'impulsion qui a cassé la structure.
+       Il doit être compact (≤ `ob_max_height_atr` ATR) et l'impulsion forte (≥ `ob_min_impulse_atr` ATR).
+    4. Entrée au 1er retour du prix dans le bloc (bloc « frais »), sur une bougie de rejet qui clôture dans la
+       moitié favorable du bloc, au plus `ob_confirm_bars` bougies après le 1er contact.
+       Le bloc est annulé si une bougie clôture à travers, ou s'il est trop vieux (`ob_max_age` bougies).
+    5. SL derrière le bloc (+ `sl_buffer_atr` ATR). Points de confluence : tendance UT sup. (obligatoire par défaut),
+       FVG dans l'impulsion, retour d'au moins 50 % de l'impulsion (zone discount/premium de Fibonacci),
+       volume de l'impulsion au-dessus de la moyenne, EMA 50/200 dans le sens du trade."""
+    n = len(df)
+    O, H, L, C = (df[k].to_numpy(dtype=float) for k in ("Open", "High", "Low", "Close"))
+    atr = x["atr"].to_numpy(dtype=float)
+    vol = df["Volume"].fillna(0).to_numpy(dtype=float)
+    vol_sma = pd.Series(vol).rolling(cfg.get("volume_length", 20)).mean().to_numpy()
+    c1L, c1S = x["c1L"].to_numpy(dtype=bool), x["c1S"].to_numpy(dtype=bool)
+    emL = (x["emaM"] > x["emaS"]).to_numpy(dtype=bool)
+    emS = (x["emaM"] < x["emaS"]).to_numpy(dtype=bool)
+    k = int(cfg.get("ob_swing", 3))
+    max_age = int(cfg.get("ob_max_age", 60))
+    max_h = cfg.get("ob_max_height_atr", 1.5)
+    min_imp = cfg.get("ob_min_impulse_atr", 1.5)
+    confirm = int(cfg.get("ob_confirm_bars", 3))
+    need_htf = bool(cfg.get("ob_require_htf", True))
+    min_score = int(cfg.get("ob_min_score", 3))
+    buf = cfg["sl_buffer_atr"]
+
+    sigL, sigS = np.zeros(n, dtype=bool), np.zeros(n, dtype=bool)
+    stopL, stopS = np.full(n, np.nan), np.full(n, np.nan)
+    score = np.zeros(n, dtype=int)
+    checks = np.empty(n, dtype=object)
+    trig = np.array([""] * n, dtype=object)
+    zone_txt = np.array([""] * n, dtype=object)
+
+    sh = sl_ = None  # dernier sommet / creux confirmé : [prix, index, déjà cassé ?]
+    trend = 0
+    zones = []
+    for i in range(2 * k, n):
+        if np.isnan(atr[i]):
+            continue
+        p = i - k
+        if H[p] == H[p - k:p + k + 1].max():
+            sh = [H[p], p, False]
+        if L[p] == L[p - k:p + k + 1].min():
+            sl_ = [L[p], p, False]
+
+        # cassures de structure → nouveaux order blocks
+        for d, piv in ((1, sh), (-1, sl_)):
+            if piv is None or piv[2] or not ((C[i] > piv[0]) if d == 1 else (C[i] < piv[0])):
+                continue
+            piv[2] = True
+            choch = trend == -d
+            trend = d
+            seg = np.arange(piv[1], i + 1)
+            m = seg[np.argmin(L[seg])] if d == 1 else seg[np.argmax(H[seg])]
+            j = next((jj for jj in range(m, max(m - 6, -1), -1) if (C[jj] < O[jj] if d == 1 else C[jj] > O[jj])), None)
+            if j is None:
+                continue
+            top, bot = H[j], L[j]
+            if top - bot > max_h * atr[i] or top - bot <= 0:
+                continue
+            impulse = (C[i] - bot) if d == 1 else (top - C[i])
+            if impulse < min_imp * atr[i]:
+                continue
+            fvg = any((L[q] > H[q - 2]) if d == 1 else (H[q] < L[q - 2]) for q in range(j + 2, i + 1))
+            imp_vol = vol[j + 1:i + 1].mean() if i > j else 0.0
+            vol_ok = bool(np.isnan(vol_sma[i]) or vol_sma[i] <= 0 or imp_vol > vol_sma[i])
+            zones = [z for z in zones if z["dir"] != d][-2:] + [z for z in zones if z["dir"] == d][-2:]
+            zones.append(dict(dir=d, top=top, bot=bot, born=i, j=j, choch=choch, fvg=fvg, vol_ok=vol_ok, touch=None))
+
+        # retour dans les order blocks existants
+        keep = []
+        for z in zones:
+            if z["born"] >= i:
+                keep.append(z)
+                continue
+            d, top, bot = z["dir"], z["top"], z["bot"]
+            if i - z["born"] > max_age:
+                continue
+            if (C[i] < bot) if d == 1 else (C[i] > top):
+                continue  # clôture à travers le bloc : annulé
+            touched = (L[i] <= top) if d == 1 else (H[i] >= bot)
+            if touched and z["touch"] is None:
+                z["touch"] = i
+            if z["touch"] is not None and i - z["touch"] > confirm:
+                continue  # pas de réaction : bloc consommé
+            mid = (top + bot) / 2
+            reject = (C[i] > O[i] and C[i] >= mid) if d == 1 else (C[i] < O[i] and C[i] <= mid)
+            if z["touch"] is not None and reject and not (sigL[i] or sigS[i]):
+                if d == 1:
+                    leg = H[z["j"]:i].max()
+                    retr = (leg - L[i]) / (leg - bot) if leg > bot else 0.0
+                else:
+                    leg = L[z["j"]:i].min()
+                    retr = (H[i] - leg) / (top - leg) if top > leg else 0.0
+                htf = bool(c1L[i] if d == 1 else c1S[i])
+                ck = [htf, bool(z["fvg"]), bool(retr >= 0.5), bool(z["vol_ok"]), bool(emL[i] if d == 1 else emS[i])]
+                sc = int(sum(ck))
+                if (htf or not need_htf) and sc >= min_score:
+                    if d == 1:
+                        sigL[i], stopL[i] = True, bot - buf * atr[i]
+                    else:
+                        sigS[i], stopS[i] = True, top + buf * atr[i]
+                    score[i], checks[i] = sc, ck
+                    trig[i] = f"Order block {'CHoCH' if z['choch'] else 'BOS'}"
+                    zone_txt[i] = (f"Order block {px(bot)} – {px(top)} (bougie du {hhmm(df.index[z['j']])}), "
+                                   f"retour de {retr * 100:.0f} % de l'impulsion"
+                                   + (", FVG laissé par l'impulsion" if z["fvg"] else ", sans FVG"))
+                    continue  # un seul trade par bloc
+            keep.append(z)
+        zones = keep
+
+    x["obL"], x["obS"] = sigL, sigS
+    x["obStopL"], x["obStopS"] = stopL, stopS
+    x["obScore"], x["obChecks"], x["obTrig"], x["obZone"] = score, checks, trig, zone_txt
+
+
 # ───────────────────────────── trade simulation (same rules as the indicator) ─────────────────────────────
-def simulate(df, x, cfg):
+def manage_bar(t, hi, lo, ts, cfg):
+    """Gère un trade ouvert sur une bougie (SL, TP1 → break-even, TP2 → SL au TP1, TP3). Retourne (événements, clôturé)."""
+    p1f = cfg["tp1_percent"] / 100.0
+    p2f = min(cfg["tp2_percent"], 100 - cfg["tp1_percent"]) / 100.0
+    has_tp3 = max(0.0, 1.0 - p1f - p2f) > 1e-4
+    tp1r, tp2r, tp3r = cfg["tp1_r"], cfg["tp2_r"], cfg["tp3_r"]
+    events = []
+    lng = t["dir"] == 1
+    hit = lambda lvl: hi >= lvl if lng else lo <= lvl
+    stop_hit = lo <= t["stop"] if lng else hi >= t["stop"]
+    closed, new_stop, kind = False, None, None
+    if stop_hit:
+        t["realized"] += t["remaining"] * t["stop_r"]
+        t["remaining"] = 0.0
+        closed = True
+        kind = "stop" if not t["hit1"] else ("be" if t["stop_r"] == 0 else "trail")
+    else:
+        if not t["hit1"] and hit(t["tp1"]):
+            t["hit1"] = True
+            t["realized"] += p1f * tp1r
+            t["remaining"] -= p1f
+            if cfg["breakeven_after_tp1"]:
+                new_stop = (t["entry"], 0.0)
+            events.append(dict(time=ts, type="tp1", trade=dict(t), new_stop=new_stop))
+        if t["hit1"] and not t["hit2"] and hit(t["tp2"]):
+            t["hit2"] = True
+            t["realized"] += p2f * tp2r
+            t["remaining"] -= p2f
+            ns = (t["tp1"], tp1r) if cfg["trail_to_tp1_after_tp2"] else None
+            if not has_tp3 or t["remaining"] <= 1e-4:
+                t["remaining"] = 0.0
+                closed, kind = True, "tp2"
+            else:
+                new_stop = ns or new_stop
+                events.append(dict(time=ts, type="tp2", trade=dict(t), new_stop=ns))
+        if has_tp3 and t["hit2"] and not closed and hit(t["tp3"]):
+            t["realized"] += t["remaining"] * tp3r
+            t["remaining"] = 0.0
+            closed, kind = True, "tp3"
+        if not closed and new_stop is not None:
+            t["stop"], t["stop_r"] = new_stop
+    if closed:
+        events.append(dict(time=ts, type="exit", kind=kind, trade=dict(t)))
+    return events, closed
+
+
+def simulate(df, x, cfg, method="confluence"):
     """Replays the strategy bar by bar. Returns (events, open_trade)."""
     p1f = cfg["tp1_percent"] / 100.0
     p2f = min(cfg["tp2_percent"], 100 - cfg["tp1_percent"]) / 100.0
@@ -246,43 +412,10 @@ def simulate(df, x, cfg):
 
         # 1) manage the open trade
         if t is not None:
-            lng = t["dir"] == 1
-            hit = lambda lvl: H[i] >= lvl if lng else L[i] <= lvl
-            stop_hit = L[i] <= t["stop"] if lng else H[i] >= t["stop"]
-            closed, new_stop = False, None
-            if stop_hit:
-                t["realized"] += t["remaining"] * t["stop_r"]
-                t["remaining"] = 0.0
-                closed = True
-                kind = "stop" if not t["hit1"] else ("be" if t["stop_r"] == 0 else "trail")
-            else:
-                if not t["hit1"] and hit(t["tp1"]):
-                    t["hit1"] = True
-                    t["realized"] += p1f * tp1r
-                    t["remaining"] -= p1f
-                    if cfg["breakeven_after_tp1"]:
-                        new_stop = (t["entry"], 0.0)
-                    events.append(dict(time=ts, type="tp1", trade=dict(t), new_stop=new_stop))
-                if t["hit1"] and not t["hit2"] and hit(t["tp2"]):
-                    t["hit2"] = True
-                    t["realized"] += p2f * tp2r
-                    t["remaining"] -= p2f
-                    ns = (t["tp1"], tp1r) if cfg["trail_to_tp1_after_tp2"] else None
-                    if not has_tp3 or t["remaining"] <= 1e-4:
-                        t["remaining"] = 0.0
-                        closed, kind = True, "tp2"
-                    else:
-                        new_stop = ns or new_stop
-                        events.append(dict(time=ts, type="tp2", trade=dict(t), new_stop=ns))
-                if has_tp3 and t["hit2"] and not closed and hit(t["tp3"]):
-                    t["realized"] += t["remaining"] * tp3r
-                    t["remaining"] = 0.0
-                    closed, kind = True, "tp3"
-                if not closed and new_stop is not None:
-                    t["stop"], t["stop_r"] = new_stop
+            evs, closed = manage_bar(t, H[i], L[i], ts, cfg)
+            events += evs
             if closed:
                 day_r += t["realized"]
-                events.append(dict(time=ts, type="exit", kind=kind, trade=dict(t)))
                 t = None
                 if cfg["daily_stop"] and not day_locked and day_r <= -cfg["daily_stop_r"]:
                     day_locked = True
@@ -291,10 +424,18 @@ def simulate(df, x, cfg):
         # 2) new signal (one trade at a time)
         if t is None and not (cfg["daily_stop"] and day_locked):
             row = x.iloc[i]
-            sig = 1 if row["longSetup"] else (-1 if row["shortSetup"] else 0)
+            if method == "ob":
+                sig = 1 if row["obL"] else (-1 if row["obS"] else 0)
+            else:
+                sig = 1 if row["longSetup"] else (-1 if row["shortSetup"] else 0)
             if sig != 0 and not np.isnan(row["atr"]):
                 atr = row["atr"]
-                sl = row["structL"] if sig == 1 else row["structS"]
+                if method == "ob":
+                    sl = row["obStopL"] if sig == 1 else row["obStopS"]
+                    if abs(C[i] - sl) > cfg["max_sl_atr"] * atr or (C[i] - sl) * sig <= 0:
+                        continue  # bloc trop loin du prix : pas de trade
+                else:
+                    sl = row["structL"] if sig == 1 else row["structS"]
                 if abs(C[i] - sl) > cfg["max_sl_atr"] * atr:
                     sl = C[i] - sig * cfg["atr_stop"] * atr
                 if abs(C[i] - sl) < 0.5 * atr:
@@ -312,8 +453,11 @@ def simulate(df, x, cfg):
                                  else "Breakout" if (row["boL"] if lng else row["boS"])
                                  else f"ORB {row['orbName']}"),
                         checks=[bool(row[k + ("L" if lng else "S")]) for k in ("c1", "c2", "c3", "c4")] + [bool(row["c5"])],
-                        has_tp3=has_tp3, opened=ts,
+                        has_tp3=has_tp3, opened=ts, method=method,
                     )
+                    if method == "ob":
+                        t.update(score=int(row["obScore"]), trigger=row["obTrig"], checks=list(row["obChecks"]),
+                                 detail=row["obZone"])
                     events.append(dict(time=ts, type="entry", trade=dict(t)))
     return events, t
 
@@ -372,6 +516,36 @@ def hhmm(ts):
     return ts.tz_convert(PARIS).strftime("%d/%m %H:%M")
 
 
+METHOD_LABEL = {"confluence": "Confluence Pro", "ob": "Order block (SMC)", "carnet": "Carnet d'ordre"}
+CHECK_LABELS = {
+    "confluence": ["Tendance UT sup.", "EMA 50/200", "ADX", "RSI", "Volume"],
+    "ob": ["Tendance UT sup.", "FVG dans l'impulsion", "Zone Fibo ≥ 50 %", "Volume de l'impulsion", "EMA 50/200"],
+    "carnet": ["Mur stable", "Déséquilibre du carnet", "Delta acheteurs/vendeurs", "Mur tenu (absorption)", "Tendance UT sup."],
+}
+METHOD_HELP = {
+    "confluence": "indicateur Confluence Pro : tendance UT supérieure, EMA 50/200, ADX, RSI et volume, déclenché par un pullback, une cassure ou la cassure du range d'ouverture",
+    "ob": "Smart Money / order block : une impulsion casse la structure (BOS, ou CHoCH si elle inverse la tendance), "
+          "laisse un FVG, puis le prix revient pour la 1re fois dans le dernier bloc opposé avant l'impulsion (l'order block) "
+          "et y clôture une bougie de rejet ; SL derrière le bloc",
+    "carnet": "carnet d'ordres réel de Kraken PAXG/USD (or tokenisé) : le prix revient sur un gros mur d'ordres stable "
+              "(présent sur plusieurs lectures, pour écarter le spoofing), le carnet penche du même côté et le delta "
+              "acheteurs-vendeurs des transactions récentes confirme ; SL derrière le mur",
+}
+
+
+def method_of(t):
+    return t.get("method", "confluence")
+
+
+def tid_of(tf, method, opened):
+    """Identifiant d'un trade : on garde l'ancien format pour Confluence (compatibilité avec state.json)."""
+    return f"{tf}|{opened.isoformat()}" if method == "confluence" else f"{tf}|{method}|{opened.isoformat()}"
+
+
+def sig_name(t, tf):
+    return f"{'ACHAT' if t['dir'] == 1 else 'VENTE'} {tf} · {METHOD_LABEL[method_of(t)]}"
+
+
 def trigger_txt(trig):
     if trig == "Pullback":
         return "Pullback"
@@ -395,17 +569,24 @@ def position_size(t, cfg):
 def format_event(ev, tf, cfg, source):
     t = ev.get("trade", {})
     sym = cfg.get("symbol_name", "XAUUSD")
-    name = f"{sym} {tf}"
+    m = method_of(t) if t else "confluence"
+    name = f"{sym} {tf} · {METHOD_LABEL[m]}"
     if ev["type"] == "entry":
         lng = t["dir"] == 1
         ps = position_size(t, cfg)
         risk_usd = ps["risk_usd"]
-        labels = ["Tendance UT sup.", "EMA 50/200", "ADX", "RSI", "Volume"]
+        labels = CHECK_LABELS[m]
         checks = " ".join(("✅" if ok else "❌") + lab for ok, lab in zip(t["checks"], labels))
         e = t["entry"]
         lines = [
-            f"{'🟢 *ACHAT*' if lng else '🔴 *VENTE*'} {name} — score {t['score']}/5",
-            f"Signal : {trigger_txt(t['trigger'])} · bougie clôturée {hhmm(ev['time'])}",
+            f"{'🟢 *ACHAT*' if lng else '🔴 *VENTE*'} {sym} {tf} — score {t['score']}/5",
+            f"🧭 Méthode : *{METHOD_LABEL[m]}*",
+            f"Signal : {trigger_txt(t['trigger'])} · "
+            + (f"lecture du carnet {hhmm(pd.Timestamp.now(tz='UTC'))}" if m == "carnet" else f"bougie clôturée {hhmm(ev['time'])}"),
+        ]
+        if t.get("detail"):
+            lines.append(t["detail"])
+        lines += [
             f"Entrée : {px(e)}",
             f"SL : {px(t['sl0'])}  ({usd(t['sl0'] - e)} · -1R)",
             f"TP1 : {px(t['tp1'])}  ({usd(t['tp1'] - e)} · +{cfg['tp1_r']:g}R · fermer {cfg['tp1_percent']} %)",
@@ -847,7 +1028,7 @@ def risk_check(t, tf, cfg, state, ts):
 
     today = ny_day(pd.DatetimeIndex([ts]))[0]
     sent_today = sum(1 for k, v in state.get("decisions", {}).items() if v in SENT_DECISIONS
-                     and ny_day(pd.DatetimeIndex([pd.Timestamp(k.split("|", 1)[1])]))[0] == today)
+                     and ny_day(pd.DatetimeIndex([pd.Timestamp(k.rsplit("|", 1)[-1])]))[0] == today)
     max_tr = cfg.get("max_trades_per_day", 20)
     checks.append((sent_today < max_tr, f"Trades envoyés aujourd'hui : {sent_today} (max {max_tr})"))
 
@@ -930,6 +1111,10 @@ Un système automatique (indicateur « Confluence Pro ») propose un trade. Ton 
 - Annonces économiques : éviter d'entrer dans les 30 minutes avant ou après une annonce USD à fort impact (CPI, NFP, FOMC, PCE…).
 - Gestion du risque (Van Tharp, Mark Douglas) : penser en R et en probabilités, être sélectif, ne garder que les configurations au-dessus de la moyenne.
 
+Le signal vient d'une de ces trois méthodes (indiquée dans le message) ; juge-le selon SA logique :
+- Confluence Pro : indicateurs de tendance et de momentum, déclenchés par un pullback, une cassure ou la cassure du range d'ouverture.
+- Order block (SMC) : vérifie que la cassure de structure (BOS/CHoCH) est nette, que l'impulsion a laissé un FVG, que le bloc est frais (1er retour), que le prix est en zone discount pour un achat (premium pour une vente) et qu'aucune liquidité évidente (égaux hauts/bas) ne reste à prendre juste derrière le SL.
+- Carnet d'ordre : vérifie que le mur est proche, que le prix le respecte (absorption) et que le delta confirme ; rappelle-toi que les murs peuvent être retirés (spoofing) et que le carnet de PAXG (or tokenisé sur Kraken) est moins profond que le vrai marché de l'or : la structure du graphique doit aller dans le même sens.
 Tu reçois le graphique, les niveaux clés avec leur distance en R, les indicateurs, les annonces, les titres de presse récents sur l'or, le résultat de la « Time Machine » (simulation Monte Carlo des prochaines heures et historique des signaux passés) et les 40 dernières bougies.
 Les titres de presse sont des pistes, pas des faits : ne t'appuie pas sur un titre seul. La Time Machine est une simulation, pas une prédiction : utilise-la comme un contrôle de réalité (si le SL sort plus souvent que le TP1, sois plus exigeant).
 Sois sélectif mais juste : rejette les trades médiocres, accepte les bons. Ne modifie pas l'entrée, le SL ni les TP.
@@ -942,11 +1127,15 @@ def ask_claude(png, context, t, tf, cfg):
     if not key:
         return None, "clé ANTHROPIC_API_KEY absente"
     side = "ACHAT (long)" if t["dir"] == 1 else "VENTE (short)"
+    m = method_of(t)
     trade_txt = (
         f"Trade proposé : {side} XAUUSD {tf}\n"
-        f"Déclencheur : {t['trigger']} · score de confluence {t['score']}/5 "
-        f"(tendance UT sup., EMA 50/200, ADX, RSI, volume : {['oui' if c else 'non' for c in t['checks']]})\n"
-        f"Entrée {px(t['entry'])} · SL {px(t['sl0'])} (risque {t['risk']:.2f} $ = 1R) · "
+        f"Méthode : {METHOD_LABEL[m]} — {METHOD_HELP[m]}\n"
+        f"Déclencheur : {t['trigger']} · score {t['score']}/5 "
+        f"({', '.join(f'{lab} : ' + ('oui' if c else 'non') for lab, c in zip(CHECK_LABELS[m], t['checks']))})\n"
+        + (f"Détail : {t['detail']}\n" if t.get("detail") else "")
+        + 
+f"Entrée {px(t['entry'])} · SL {px(t['sl0'])} (risque {t['risk']:.2f} $ = 1R) · "
         f"TP1 {px(t['tp1'])} (1R) · TP2 {px(t['tp2'])} (2R) · TP3 {px(t['tp3'])} (3R)\n\n"
         f"Contexte de marché :\n{context}"
     )
@@ -1052,6 +1241,7 @@ def review_signal(df, x, t, tf, cfg, source, state, events=()):
     if cfg.get("daily_stop", True):
         day = ny_day(pd.DatetimeIndex([last]))[0]
         day_r = sum(j["r"] for j in state["journal"] if j.get("ok", True) and j["tf"] == tf
+                    and j.get("method", "confluence") == method_of(t)
                     and ny_day(pd.DatetimeIndex([pd.Timestamp(j["t"])]))[0] == day)
         if day_r <= -cfg.get("daily_stop_r", 3.0):
             print(f"{tf} : signal ignoré, stop journalier atteint ({day_r:+.2f}R)")
@@ -1061,7 +1251,7 @@ def review_signal(df, x, t, tf, cfg, source, state, events=()):
     if cfg.get("news_filter", True) and block and abs(block[1]) <= cfg.get("news_block_minutes", 30):
         print(f"{tf} : signal bloqué par l'annonce « {block[0]} »")
         if cfg.get("send_rejected", False):
-            send(f"🚫 Signal {tf} ignoré : annonce USD à fort impact « {block[0]} » toute proche.")
+            send(f"🚫 Signal {sig_name(t, tf)} ignoré : annonce USD à fort impact « {block[0]} » toute proche.")
         return "NEWS"
 
     # Risk Manager : un trade qui dépasse tes limites n'est jamais envoyé
@@ -1069,7 +1259,7 @@ def review_signal(df, x, t, tf, cfg, source, state, events=()):
     if not passed:
         print(f"{tf} : signal bloqué par le contrôle du risque\n{risk_txt.replace('*', '')}")
         if cfg.get("send_rejected", False):
-            send(f"🚫 Signal {'ACHAT' if t['dir'] == 1 else 'VENTE'} {tf} bloqué\n{risk_txt}")
+            send(f"🚫 Signal {sig_name(t, tf)} bloqué\n{risk_txt}")
         return "RISQUE"
 
     # Time Machine : rejoue le trade avant de le prendre
@@ -1083,7 +1273,7 @@ def review_signal(df, x, t, tf, cfg, source, state, events=()):
             if mc and min_tp1 and mc["tp1"] * 100 < min_tp1:
                 print(f"{tf} : signal écarté par la Time Machine (TP1 avant SL {mc['tp1'] * 100:.0f} % < {min_tp1} %)")
                 if cfg.get("send_rejected", False):
-                    send(f"🚫 Signal {'ACHAT' if t['dir'] == 1 else 'VENTE'} {tf} écarté\n{tm_txt}")
+                    send(f"🚫 Signal {sig_name(t, tf)} écarté\n{tm_txt}")
                 return "TM"
         except Exception as e:  # noqa: BLE001
             print(f"{tf} : Time Machine impossible ({e})")
@@ -1092,7 +1282,7 @@ def review_signal(df, x, t, tf, cfg, source, state, events=()):
 
     png = chart_png(df, x, t, tf, cfg)
     if not cfg.get("ai_review", True):
-        send_photo(png, f"Signal {tf}")
+        send_photo(png, f"Signal {sig_name(t, tf)}")
         send(base_msg)
         return "SANS_IA"
 
@@ -1100,7 +1290,7 @@ def review_signal(df, x, t, tf, cfg, source, state, events=()):
     if verdict is None:
         print(f"{tf} : {err}")
         if cfg.get("if_ai_fails", "send") == "send":
-            send_photo(png, f"Signal {tf}")
+            send_photo(png, f"Signal {sig_name(t, tf)}")
             send(base_msg + f"\n\n⚠️ Analyse Claude indisponible ({err[:120]}). Vérifie le graphique toi-même.")
             return "SANS_IA"
         return "ERREUR_IA"
@@ -1108,11 +1298,11 @@ def review_signal(df, x, t, tf, cfg, source, state, events=()):
     approved = verdict["decision"] == "PRENDRE" and verdict["confiance"] >= cfg.get("ai_min_confidence", 6)
     print(f"{tf} : Claude → {verdict['decision']} {verdict['confiance']}/10 · {verdict.get('resume', '')}")
     if approved:
-        send_photo(png, f"{'ACHAT' if t['dir'] == 1 else 'VENTE'} XAUUSD {tf} · confiance {verdict['confiance']}/10")
+        send_photo(png, f"{sig_name(t, tf)} · confiance {verdict['confiance']}/10")
         send(base_msg + "\n\n" + format_verdict(verdict))
         return "PRENDRE"
     if cfg.get("send_rejected", False):
-        send(f"🚫 Signal {'ACHAT' if t['dir'] == 1 else 'VENTE'} {tf} rejeté\n" + format_verdict(verdict))
+        send(f"🚫 Signal {sig_name(t, tf)} rejeté par Claude\n" + format_verdict(verdict))
     return "EVITER"
 
 
@@ -1133,11 +1323,10 @@ def weekly_report(state, cfg, week):
         lines.append("Aucun trade envoyé et clôturé cette semaine.")
     else:
         best = None
-        for tf in cfg["timeframes"]:
-            tt = [j for j in trades if j["tf"] == tf]
-            if not tt:
-                lines.append(f"\n*{tf}* : aucun trade")
-                continue
+        groups = sorted({(j["tf"], j.get("method", "confluence")) for j in trades})
+        for tf, meth in groups:
+            tt = [j for j in trades if j["tf"] == tf and j.get("method", "confluence") == meth]
+            tf = f"{tf} · {METHOD_LABEL.get(meth, meth)}"
             g = [j["r"] for j in tt if j["r"] > 1e-4]
             p = [j["r"] for j in tt if j["r"] < -1e-4]
             be = len(tt) - len(g) - len(p)
@@ -1159,7 +1348,7 @@ def weekly_report(state, cfg, week):
             f"Net : *{net_all:+.2f}R*  ≈ {net_all * risk_usd:+.2f} $ (à {risk_usd:.0f} $ de risque/trade)",
         ]
         if best is not None:
-            lines.append(f"Meilleure unité de temps : {best[0]} ({best[1]:+.2f}R)")
+            lines.append(f"Meilleure combinaison : {best[0]} ({best[1]:+.2f}R)")
     if rejected:
         rr = sum(j["r"] for j in rejected)
         verdict = "✅ les filtres ont eu raison de les écarter" if rr < 0 else "⚠️ ces trades auraient rapporté : à surveiller"
@@ -1207,7 +1396,277 @@ def save_state(state):
 
 
 SENT_DECISIONS = ("PRENDRE", "SANS_IA")
-BOT_VERSION = "2.0-daytrader"
+FILTERED_DECISIONS = ("EVITER", "NEWS", "RISQUE", "TM")
+
+
+def journal_exit(state, cfg, e, tf, method, dec):
+    """Enregistre la sortie d'un trade (envoyé ou écarté) et prévient si le stop journalier est atteint."""
+    tr = e["trade"]
+    if dec in SENT_DECISIONS or dec in FILTERED_DECISIONS:
+        state["journal"].append(
+            dict(t=e["time"].isoformat(), week=week_id(e["time"]), tf=tf, dir=tr["dir"], method=method,
+                 r=round(tr["realized"], 4), kind=e["kind"], ok=dec in SENT_DECISIONS, dec=dec)
+        )
+    if dec in SENT_DECISIONS and cfg.get("daily_stop", True):
+        day = ny_day(pd.DatetimeIndex([e["time"]]))[0]
+        day_r = sum(j["r"] for j in state["journal"] if j.get("ok", True) and j["tf"] == tf
+                    and j.get("method", "confluence") == method
+                    and ny_day(pd.DatetimeIndex([pd.Timestamp(j["t"])]))[0] == day)
+        if day_r <= -cfg.get("daily_stop_r", 3.0) and day_r - tr["realized"] > -cfg.get("daily_stop_r", 3.0):
+            send(f"⛔ XAUUSD {tf} · {METHOD_LABEL[method]} : stop journalier atteint ({day_r:+.2f}R). "
+                 "Plus de signaux aujourd'hui pour cette méthode sur cette unité de temps.")
+
+
+def process_events(df, x, tf, method, events, open_trade, cfg, source, state):
+    key = tf if method == "confluence" else f"{tf}|{method}"
+    last_bar = df.index[-1]
+    prev = state["last"].get(key)
+    label = METHOD_LABEL[method]
+    if prev is None:
+        if method == "confluence" and open_trade is not None:  # premier passage : trade en cours signalé sans analyse
+            tid = tid_of(tf, method, open_trade["opened"])
+            state["decisions"][tid] = "SANS_IA"
+            ev = dict(time=open_trade["opened"], type="entry", trade=open_trade)
+            send("(trade déjà en cours au démarrage, non analysé)\n" + format_event(ev, tf, cfg, source))
+        # nouvelle méthode : on commence à surveiller à partir de maintenant, sans renvoyer le passé
+    else:
+        for e in [e for e in events if e["time"] > pd.Timestamp(prev)][-10:]:
+            tr = e.get("trade", {})
+            tid = tid_of(tf, method, tr["opened"]) if tr else None
+            if e["type"] == "entry":
+                late = not (open_trade and tr["opened"] == open_trade["opened"])
+                if late:
+                    state["decisions"][tid] = "TROP_TARD"
+                    print(f"{tf} {label} : signal du {hhmm(e['time'])} déjà terminé, non envoyé")
+                else:
+                    state["decisions"][tid] = review_signal(df, x, open_trade, tf, cfg, source, state, events)
+            elif e["type"] == "exit":
+                dec = state["decisions"].get(tid)
+                if dec in SENT_DECISIONS:
+                    send(format_event(e, tf, cfg, source))
+                journal_exit(state, cfg, e, tf, method, dec)
+            elif e["type"] in ("tp1", "tp2"):
+                if state["decisions"].get(tid) in SENT_DECISIONS:
+                    send(format_event(e, tf, cfg, source))
+    if open_trade is not None:
+        friday_warning(open_trade, tf, cfg, state)
+    state["last"][key] = last_bar.isoformat()
+    print(f"{tf} {label} : ok · dernière bougie {hhmm(last_bar)} · {source}"
+          + (f" · trade en cours ({'ACHAT' if open_trade['dir'] == 1 else 'VENTE'})" if open_trade else ""))
+
+
+def friday_warning(trade, tf, cfg, state):
+    """Price Alerts : rappel avant la fermeture du vendredi pour un trade envoyé encore ouvert."""
+    tid = tid_of(tf, method_of(trade), trade["opened"])
+    now_ny = pd.Timestamp.now(tz="UTC").tz_convert(NY)
+    warn_at = hm(cfg.get("friday_close_warning_ny", "16:30"))
+    warned = state.setdefault("warned", [])
+    if (state["decisions"].get(tid) in SENT_DECISIONS and now_ny.day_of_week == 4
+            and now_ny.hour * 60 + now_ny.minute >= warn_at and tid not in warned):
+        side = "ACHAT" if trade["dir"] == 1 else "VENTE"
+        send(f"⏰ *Fermeture du vendredi à 17:00 (New York)* : ton {side} XAUUSD {tf} · {METHOD_LABEL[method_of(trade)]} "
+             f"ouvert {hhmm(trade['opened'])} est toujours en cours. Ferme-le si tu ne veux pas le garder "
+             f"tout le week-end (le lundi peut ouvrir avec un gap qui saute ton SL).")
+        warned.append(tid)
+        state["warned"] = warned[-50:]
+
+
+# ───────────────────────────── méthode « Carnet d'ordre » (Kraken PAXG/USD, en direct) ─────────────────────────────
+def kraken_public(endpoint, params):
+    url = f"https://api.kraken.com/0/public/{endpoint}?" + urllib.parse.urlencode(params)
+    with urllib.request.urlopen(url, timeout=20) as r:
+        data = json.loads(r.read().decode())
+    if data.get("error"):
+        raise RuntimeError(f"Kraken {endpoint} : {data['error']}")
+    return data["result"]
+
+
+def book_snapshot():
+    res = kraken_public("Depth", {"pair": "PAXGUSD", "count": 500})
+    book = next(v for k, v in res.items() if k != "last")
+    bids = [(float(p), float(v)) for p, v, *_ in book["bids"]]
+    asks = [(float(p), float(v)) for p, v, *_ in book["asks"]]
+    return bids, asks
+
+
+def recent_trades(minutes=20):
+    res = kraken_public("Trades", {"pair": "PAXGUSD", "since": int(time.time() - minutes * 60)})
+    rows = next(v for k, v in res.items() if k != "last")
+    return [(float(r[0]), float(r[1]), float(r[2]), r[3]) for r in rows]  # prix, volume, heure, b/s
+
+
+def read_book(cfg, atr):
+    """Lit le carnet `carnet_snapshots` fois (espacées de `carnet_snapshot_gap` s) : seuls les murs présents à
+    chaque lecture comptent (un mur qui apparaît et disparaît est souvent du spoofing)."""
+    n_snap = int(cfg.get("carnet_snapshots", 3))
+    gap = float(cfg.get("carnet_snapshot_gap", 10))
+    bucket = max(0.5, cfg.get("carnet_bucket_atr", 0.25) * atr)
+    band = cfg.get("carnet_band_atr", 2.0) * atr
+    mult = cfg.get("carnet_wall_mult", 3.0)
+    snaps = []
+    for k in range(n_snap):
+        if k:
+            time.sleep(gap)
+        bids, asks = book_snapshot()
+        if not bids or not asks:
+            raise RuntimeError("carnet vide")
+        mid = (bids[0][0] + asks[0][0]) / 2
+        bb, ab = {}, {}
+        for p_, v in bids:
+            if p_ >= mid - band:
+                bb[int(np.floor(p_ / bucket))] = bb.get(int(np.floor(p_ / bucket)), 0.0) + v
+        for p_, v in asks:
+            if p_ <= mid + band:
+                ab[int(np.floor(p_ / bucket))] = ab.get(int(np.floor(p_ / bucket)), 0.0) + v
+        bv, av = sum(bb.values()), sum(ab.values())
+        med = float(np.median(list(bb.values()) + list(ab.values()))) if (bb or ab) else 0.0
+        snaps.append(dict(mid=mid, spread=asks[0][0] - bids[0][0], bid=bb, ask=ab,
+                          imb=(bv - av) / (bv + av) if bv + av > 0 else 0.0, bv=bv, av=av, med=med))
+
+    def stable(side):
+        keys = None
+        for sn in snaps:
+            big = {k for k, v in sn[side].items() if sn["med"] > 0 and v >= mult * sn["med"]}
+            keys = big if keys is None else keys & big
+        out = []
+        for k in sorted(keys or []):
+            v = min(sn[side].get(k, 0.0) for sn in snaps)
+            ratio = min(sn[side].get(k, 0.0) / sn["med"] for sn in snaps if sn["med"] > 0)
+            out.append(dict(lo=k * bucket, hi=(k + 1) * bucket, vol=v, ratio=ratio))
+        return out
+
+    return dict(mid=snaps[-1]["mid"], spread=snaps[-1]["spread"], imb=float(np.mean([sn["imb"] for sn in snaps])),
+                bv=snaps[-1]["bv"], av=snaps[-1]["av"], bid_walls=stable("bid"), ask_walls=stable("ask"),
+                bucket=bucket, band=band, n=n_snap)
+
+
+def carnet_signal(df, x, cfg, book, trades):
+    """Achat : le prix touche un mur acheteur stable et le tient (absorption), le carnet penche côté acheteurs et le
+    delta des transactions récentes est positif. Vente : l'inverse. SL derrière le mur, TP à 1R/2R/3R.
+    Retourne (trade ou None, résumé lisible du carnet)."""
+    atr = float(x["atr"].iloc[-1])
+    H, L, C = df["High"].values, df["Low"].values, df["Close"].values
+    now = time.time()
+    price = trades[-1][0] if trades else book["mid"]
+    d15 = sum(v if sd == "b" else -v for _, v, ts, sd in trades if ts >= now - 15 * 60)
+    d5 = sum(v if sd == "b" else -v for _, v, ts, sd in trades if ts >= now - 5 * 60)
+    vol15 = sum(v for _, v, ts, _ in trades if ts >= now - 15 * 60)
+    min_imb = cfg.get("carnet_min_imbalance", 0.2)
+    reach = cfg.get("carnet_wall_distance_atr", 1.0) * atr
+    summary = (f"Carnet Kraken PAXG/USD ({book['n']} lectures) : déséquilibre {book['imb'] * 100:+.0f} % "
+               f"(acheteurs {book['bv']:.1f} oz / vendeurs {book['av']:.1f} oz à ±{book['band']:.2f} $) · "
+               f"delta 15 min {d15:+.2f} oz sur {vol15:.2f} oz échangées · spread {book['spread']:.2f} $")
+    walls_b = [w for w in book["bid_walls"] if w["hi"] <= price + book["bucket"] and price - w["hi"] <= reach]
+    walls_a = [w for w in book["ask_walls"] if w["lo"] >= price - book["bucket"] and w["lo"] - price <= reach]
+    near_b = sorted(book["bid_walls"], key=lambda w_: -w_["hi"])[:3]
+    near_a = sorted(book["ask_walls"], key=lambda w_: w_["lo"])[:3]
+    summary += (" · murs acheteurs : " + (", ".join(f"{px(w['lo'])} ({w['ratio']:.1f}×)" for w in near_b) or "aucun")
+                + " · murs vendeurs : " + (", ".join(f"{px(w['lo'])} ({w['ratio']:.1f}×)" for w in near_a) or "aucun"))
+    cands = []
+    if walls_b and cfg["direction"] in ("both", "long"):
+        w = max(walls_b, key=lambda w_: w_["hi"])  # le plus proche sous le prix
+        touched = L[-3:].min() <= w["hi"] + 0.25 * atr
+        held = L[-1] >= w["lo"] - 0.15 * atr and C[-1] > w["lo"]
+        ck = [True, book["imb"] >= min_imb, d15 > 0 and d5 >= 0, bool(touched and held), bool(x["c1L"].iloc[-1])]
+        if touched and held and ck[1] and ck[2]:
+            cands.append((1, w, ck))
+    if walls_a and cfg["direction"] in ("both", "short"):
+        w = min(walls_a, key=lambda w_: w_["lo"])
+        touched = H[-3:].max() >= w["lo"] - 0.25 * atr
+        held = H[-1] <= w["hi"] + 0.15 * atr and C[-1] < w["hi"]
+        ck = [True, book["imb"] <= -min_imb, d15 < 0 and d5 <= 0, bool(touched and held), bool(x["c1S"].iloc[-1])]
+        if touched and held and ck[1] and ck[2]:
+            cands.append((-1, w, ck))
+    if len(cands) != 1:
+        return None, summary
+    d, w, ck = cands[0]
+    if sum(ck) < cfg.get("carnet_min_score", 4):
+        return None, summary
+    sl = w["lo"] - 0.3 * atr if d == 1 else w["hi"] + 0.3 * atr
+    min_risk = max(0.5 * atr, cfg.get("min_stop_usd", 1.0))
+    if abs(price - sl) < min_risk:
+        sl = price - d * min_risk
+    risk = abs(price - sl)
+    if risk > cfg["max_sl_atr"] * atr:
+        return None, summary
+    p1f = cfg["tp1_percent"] / 100.0
+    p2f = min(cfg["tp2_percent"], 100 - cfg["tp1_percent"]) / 100.0
+    t = dict(dir=d, entry=price, stop=sl, sl0=sl, risk=risk,
+             tp1=price + d * cfg["tp1_r"] * risk, tp2=price + d * cfg["tp2_r"] * risk, tp3=price + d * cfg["tp3_r"] * risk,
+             hit1=False, hit2=False, remaining=1.0, realized=0.0, stop_r=-1.0, has_tp3=max(0.0, 1 - p1f - p2f) > 1e-4,
+             opened=df.index[-1], method="carnet", score=int(sum(ck)), checks=ck,
+             trigger=f"Mur {'acheteur' if d == 1 else 'vendeur'} à {px(w['lo'])}–{px(w['hi'])} ({w['ratio']:.1f}× la taille moyenne)",
+             detail=summary)
+    return t, summary
+
+
+def _trade_to_json(t):
+    return {k: (v.isoformat() if isinstance(v, pd.Timestamp) else v) for k, v in t.items()}
+
+
+def _trade_from_json(t):
+    t = dict(t)
+    t["opened"] = pd.Timestamp(t["opened"])
+    return t
+
+
+def run_carnet(cfg, state):
+    """Suit le trade carnet en cours (TP/SL sur les bougies 5m), puis cherche un nouveau signal."""
+    tf = "5m"
+    st = state.setdefault("carnet", {"open": None, "checked": None, "last_signal": None})
+    raw = fetch_kraken(tf)
+    source = "Kraken PAXG/USD (carnet + transactions, temps réel)"
+    df = prepare(raw, tf)
+    if len(df) < 60:
+        print(f"Carnet d'ordre : pas assez de bougies 5m ({len(df)})")
+        return
+    x = compute(df, cfg, HTF[tf])
+
+    # 1) trade en cours
+    if st.get("open"):
+        t = _trade_from_json(st["open"])
+        tid = tid_of(tf, "carnet", t["opened"])
+        dec = state["decisions"].get(tid)
+        since = pd.Timestamp(st.get("checked") or t["opened"])
+        for ts, row in df[df.index > since].iterrows():
+            evs, closed = manage_bar(t, row["High"], row["Low"], ts, cfg)
+            for e in evs:
+                if e["type"] in ("tp1", "tp2", "exit") and dec in SENT_DECISIONS:
+                    send(format_event(e, tf, cfg, source))
+                if e["type"] == "exit":
+                    journal_exit(state, cfg, e, tf, "carnet", dec)
+            st["checked"] = ts.isoformat()
+            if closed:
+                t = None
+                break
+        st["open"] = _trade_to_json(t) if t is not None else None
+        if t is not None:
+            friday_warning(t, tf, cfg, state)
+            print("Carnet d'ordre : trade en cours, pas de nouveau signal")
+            return
+
+    # 2) nouveau signal (marché ouvert, un trade à la fois, pas deux fois sur la même bougie)
+    now = pd.Timestamp.now(tz="UTC")
+    if not spot_open_mask(pd.DatetimeIndex([now]))[0]:
+        print("Carnet d'ordre : marché fermé")
+        return
+    if st.get("last_signal") and pd.Timestamp(st["last_signal"]) >= df.index[-1] - pd.Timedelta(
+            minutes=cfg.get("carnet_cooldown_minutes", 30)):
+        print("Carnet d'ordre : pause après le dernier signal")
+        return
+    book = read_book(cfg, float(x["atr"].iloc[-1]))
+    trades = recent_trades(20)
+    t, summary = carnet_signal(df, x, cfg, book, trades)
+    print("Carnet d'ordre : " + summary)
+    if t is None:
+        return
+    tid = tid_of(tf, "carnet", t["opened"])
+    st["last_signal"] = t["opened"].isoformat()
+    dec = review_signal(df, x, t, tf, cfg, source, state, ())
+    state["decisions"][tid] = dec
+    if dec in SENT_DECISIONS or dec in FILTERED_DECISIONS:
+        st["open"], st["checked"] = _trade_to_json(t), t["opened"].isoformat()
+BOT_VERSION = "2.1-3methodes"
 
 
 def run_once(cfg, state):
@@ -1219,15 +1678,15 @@ def run_once(cfg, state):
         )
     elif state.get("version") != BOT_VERSION:
         send(
-            "🆕 *Bot XAUUSD mis à jour* (outils du pack Day Trader) :\n"
-            "• ⏳ Time Machine : chaque signal est rejoué 10 000 fois avant de t'être envoyé\n"
-            "• 🛡️ Contrôle du risque PASS/BLOCK : taille en lots, perte max, gain:risque, horaires, trades par jour\n"
-            "• 📐 Nouveau déclencheur : cassure du range d'ouverture de Londres et de New York\n"
-            "• 📰 Titres de presse sur l'or ajoutés à l'analyse de Claude\n"
-            "• ⏰ Rappel avant la fermeture du vendredi si un trade est encore ouvert"
+            "🆕 *Bot XAUUSD mis à jour : 3 méthodes, toutes validées par Claude*\n"
+            "• 📈 *Confluence Pro* : la méthode actuelle (tendance, EMA, ADX, RSI, volume)\n"
+            "• 🧱 *Order block (SMC)* : cassure de structure (BOS/CHoCH) + FVG, entrée au 1er retour dans le bloc, SL derrière\n"
+            "• 📚 *Carnet d'ordre* : gros mur stable dans le carnet Kraken PAXG/USD + déséquilibre + delta acheteurs/vendeurs\n"
+            "Chaque message indique la méthode utilisée. Claude analyse chaque signal avant de te l'envoyer."
         )
     state["version"] = BOT_VERSION
     sim_cfg = dict(cfg, daily_stop=False)  # le stop journalier est géré sur les trades réellement envoyés
+    methods = ["confluence"] + (["ob"] if cfg.get("ob_enabled", True) else [])
     for tf in cfg["timeframes"]:
         if tf not in TIMEFRAMES:
             print(f"{tf} : unité de temps non gérée ({list(TIMEFRAMES)})")
@@ -1239,66 +1698,20 @@ def run_once(cfg, state):
                 print(f"{tf} : pas assez d'historique ({len(df)} bougies)")
                 continue
             x = compute(df, cfg, HTF[tf])
-            events, open_trade = simulate(df, x, sim_cfg)
         except Exception as e:  # noqa: BLE001
             print(f"{tf} : ignoré ({e})")
             continue
-
-        last_bar = df.index[-1]
-        prev = state["last"].get(tf)
-        if prev is None:
-            if open_trade is not None:  # premier passage : on signale le trade en cours sans le réanalyser
-                tid = f"{tf}|{open_trade['opened'].isoformat()}"
-                state["decisions"][tid] = "SANS_IA"
-                ev = dict(time=open_trade["opened"], type="entry", trade=open_trade)
-                send("(trade déjà en cours au démarrage, non analysé)\n" + format_event(ev, tf, cfg, source))
-        else:
-            for e in [e for e in events if e["time"] > pd.Timestamp(prev)][-10:]:
-                tr = e.get("trade", {})
-                tid = f"{tf}|{tr['opened'].isoformat()}" if tr else None
-                if e["type"] == "entry":
-                    # on n'analyse que si le trade est encore ouvert (sinon le bot était en retard)
-                    late = not (open_trade and tr["opened"] == open_trade["opened"])
-                    if late:
-                        state["decisions"][tid] = "TROP_TARD"
-                        print(f"{tf} : signal du {hhmm(e['time'])} déjà terminé, non envoyé")
-                    else:
-                        state["decisions"][tid] = review_signal(df, x, open_trade, tf, cfg, source, state, events)
-                elif e["type"] == "exit":
-                    dec = state["decisions"].get(tid)
-                    if dec in SENT_DECISIONS:
-                        send(format_event(e, tf, cfg, source))
-                    if dec in SENT_DECISIONS or dec in ("EVITER", "NEWS", "RISQUE", "TM"):
-                        state["journal"].append(
-                            dict(t=e["time"].isoformat(), week=week_id(e["time"]), tf=tf, dir=tr["dir"],
-                                 r=round(tr["realized"], 4), kind=e["kind"], ok=dec in SENT_DECISIONS, dec=dec)
-                        )
-                    if dec in SENT_DECISIONS and cfg.get("daily_stop", True):
-                        day = ny_day(pd.DatetimeIndex([e["time"]]))[0]
-                        day_r = sum(j["r"] for j in state["journal"] if j.get("ok", True) and j["tf"] == tf
-                                    and ny_day(pd.DatetimeIndex([pd.Timestamp(j["t"])]))[0] == day)
-                        if day_r <= -cfg.get("daily_stop_r", 3.0) and day_r - tr["realized"] > -cfg.get("daily_stop_r", 3.0):
-                            send(f"⛔ XAUUSD {tf} : stop journalier atteint ({day_r:+.2f}R). Plus de signaux aujourd'hui sur cette unité de temps.")
-                elif e["type"] in ("tp1", "tp2"):
-                    if state["decisions"].get(tid) in SENT_DECISIONS:
-                        send(format_event(e, tf, cfg, source))
-        # Price Alerts : rappel avant la fermeture du vendredi pour un trade envoyé encore ouvert
-        if open_trade is not None:
-            tid = f"{tf}|{open_trade['opened'].isoformat()}"
-            now_ny = pd.Timestamp.now(tz="UTC").tz_convert(NY)
-            warn_at = hm(cfg.get("friday_close_warning_ny", "16:30"))
-            warned = state.setdefault("warned", [])
-            if (state["decisions"].get(tid) in SENT_DECISIONS and now_ny.day_of_week == 4
-                    and now_ny.hour * 60 + now_ny.minute >= warn_at and tid not in warned):
-                side = "ACHAT" if open_trade["dir"] == 1 else "VENTE"
-                send(f"⏰ *Fermeture du vendredi à 17:00 (New York)* : ton {side} XAUUSD {tf} ouvert "
-                     f"{hhmm(open_trade['opened'])} est toujours en cours. Ferme-le si tu ne veux pas le garder "
-                     f"tout le week-end (le lundi peut ouvrir avec un gap qui saute ton SL).")
-                warned.append(tid)
-                state["warned"] = warned[-50:]
-        state["last"][tf] = last_bar.isoformat()
-        print(f"{tf} : ok · dernière bougie {hhmm(last_bar)} · {source}"
-              + (f" · trade en cours ({'ACHAT' if open_trade['dir'] == 1 else 'VENTE'})" if open_trade else ""))
+        for method in methods:
+            try:
+                events, open_trade = simulate(df, x, sim_cfg, method)
+                process_events(df, x, tf, method, events, open_trade, cfg, source, state)
+            except Exception as e:  # noqa: BLE001
+                print(f"{tf} {METHOD_LABEL[method]} : erreur ({e})")
+    if cfg.get("carnet_enabled", True):
+        try:
+            run_carnet(cfg, state)
+        except Exception as e:  # noqa: BLE001
+            print(f"Carnet d'ordre : erreur ({e})")
     check_commands(cfg, state)
     maybe_weekly_report(state, cfg)
     save_state(state)
@@ -1366,8 +1779,29 @@ def run_test(cfg, state=None):
                      checks=[bool(row[k + ("L" if d == 1 else "S")]) for k in ("c1", "c2", "c3", "c4")] + [bool(row["c5"])])
         except Exception as e:  # noqa: BLE001
             item(False, "Indicateur Confluence Pro", str(e)[:150])
+        if x is not None and cfg.get("ob_enabled", True):
+            try:
+                ev_ob, open_ob = simulate(df, x, dict(cfg, daily_stop=False), "ob")
+                ent = [e_["trade"] for e_ in ev_ob if e_["type"] == "exit"]
+                wins = sum(1 for p_ in ent if p_["hit1"])
+                item(True, f"Order block (SMC) {tf}",
+                     f"{sum(1 for e_ in ev_ob if e_['type'] == 'entry')} signaux sur l'historique · TP1 atteint {wins}/{len(ent)}"
+                     + (f" · moyenne {np.mean([p_['realized'] for p_ in ent]):+.2f}R" if ent else "")
+                     + (f" · trade en cours ({'ACHAT' if open_ob['dir'] == 1 else 'VENTE'})" if open_ob else ""))
+            except Exception as e:  # noqa: BLE001
+                item(False, "Order block (SMC)", str(e)[:150])
     elif df is not None:
         item(False, "Indicateur Confluence Pro", f"pas assez de bougies ({len(df)})")
+
+    if cfg.get("carnet_enabled", True):
+        try:
+            d5 = prepare(fetch_kraken("5m"), "5m")
+            x5 = compute(d5, cfg, HTF["5m"])
+            book = read_book(dict(cfg, carnet_snapshots=2, carnet_snapshot_gap=3), float(x5["atr"].iloc[-1]))
+            sig_c, summ = carnet_signal(d5, x5, cfg, book, recent_trades(20))
+            item(True, "Carnet d'ordre (Kraken PAXG/USD)", summ + (" · signal possible maintenant" if sig_c else " · pas de signal maintenant"))
+        except Exception as e:  # noqa: BLE001
+            item(False, "Carnet d'ordre", str(e)[:150])
 
     tm_txt, risk_txt = "", ""
     if t is not None:
@@ -1432,7 +1866,7 @@ def run_test(cfg, state=None):
 
 # ───────────────────────────── commandes Telegram (/test, /aide) ─────────────────────────────
 HELP = ("🤖 *Commandes du bot XAUUSD*\n"
-        "/test : vérifie toutes les fonctionnalités (prix, indicateur, Time Machine, risque, annonces, Claude)\n"
+        "/test : vérifie toutes les fonctionnalités (prix, 3 méthodes, Time Machine, risque, annonces, Claude)\n"
         "/bilan : bilan de la semaine en cours\n"
         "/aide : cette liste\n"
         "Le bot se lance toutes les 5 minutes : la réponse arrive dans les 5 minutes.")
