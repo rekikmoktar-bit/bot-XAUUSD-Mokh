@@ -959,7 +959,7 @@ def ask_claude(png, context, t, tf, cfg):
     content.append({"type": "text", "text": trade_txt})
     body = json.dumps({
         "model": cfg.get("ai_model", "claude-sonnet-5-5"),
-        "max_tokens": 700,
+        "max_tokens": 1500,
         "system": SYSTEM_PROMPT,
         "messages": [{"role": "user", "content": content}],
     }).encode()
@@ -967,18 +967,42 @@ def ask_claude(png, context, t, tf, cfg):
         "https://api.anthropic.com/v1/messages", data=body,
         headers={"x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json"},
     )
-    try:
-        with urllib.request.urlopen(req, timeout=90) as r:
-            resp = json.loads(r.read().decode())
-        text = "".join(b.get("text", "") for b in resp.get("content", []) if b.get("type") == "text")
-        verdict = json.loads(text[text.find("{"): text.rfind("}") + 1])
-        verdict["decision"] = str(verdict.get("decision", "")).upper()
-        verdict["confiance"] = int(verdict.get("confiance", 0))
-        return verdict, None
-    except urllib.error.HTTPError as e:
-        return None, f"API Claude : erreur {e.code} {e.read().decode(errors='ignore')[:300]}"
-    except Exception as e:  # noqa: BLE001
-        return None, f"API Claude : {e}"
+    last_err = None
+    for attempt in range(2):  # 1 nouvel essai si la réponse est vide/coupée
+        try:
+            with urllib.request.urlopen(req, timeout=90) as r:
+                raw = r.read().decode(errors="ignore")
+            if not raw.strip():
+                last_err = "API Claude : réponse vide du serveur"
+                continue
+            try:
+                resp = json.loads(raw)
+            except ValueError:
+                last_err = f"API Claude : réponse non JSON du serveur : {raw[:200]}"
+                continue
+            text = "".join(b.get("text", "") for b in resp.get("content", []) if b.get("type") == "text").strip()
+            stop = resp.get("stop_reason")
+            if text.startswith("```"):
+                text = text.strip("`")
+                if text.lower().startswith("json"):
+                    text = text[4:]
+            i, j = text.find("{"), text.rfind("}")
+            if i == -1 or j <= i:
+                last_err = (f"API Claude : pas de JSON dans la réponse (stop={stop}) : "
+                            f"{text[:200] or 'texte vide'}")
+                continue
+            verdict = json.loads(text[i: j + 1])
+            verdict["decision"] = str(verdict.get("decision", "")).upper()
+            verdict["confiance"] = int(verdict.get("confiance", 0) or 0)
+            return verdict, None
+        except urllib.error.HTTPError as e:
+            last_err = f"API Claude : erreur {e.code} {e.read().decode(errors='ignore')[:300]}"
+            if e.code not in (429, 500, 502, 503, 529):
+                break
+            time.sleep(3)
+        except Exception as e:  # noqa: BLE001
+            last_err = f"API Claude : {type(e).__name__} : {e}"
+    return None, last_err
 
 
 def format_verdict(v):
