@@ -220,6 +220,7 @@ def compute(df, cfg, htf_rule):
     x["structL"] = l.rolling(cfg["sl_lookback"]).min() - cfg["sl_buffer_atr"] * x["atr"]
     x["structS"] = h.rolling(cfg["sl_lookback"]).max() + cfg["sl_buffer_atr"] * x["atr"]
     add_ob_signals(df, x, cfg)
+    add_ict_signals(df, x, cfg)
     return x
 
 
@@ -342,6 +343,178 @@ def add_ob_signals(df, x, cfg):
     x["obScore"], x["obChecks"], x["obTrig"], x["obZone"] = score, checks, trig, zone_txt
 
 
+def add_ict_signals(df, x, cfg):
+    """Méthode ICT (Inner Circle Trader), bougie par bougie, sans regarder le futur :
+    1. Liquidité : plus haut / plus bas de la veille (PDH/PDL), haut / bas du range Asie (20:00-00:00 New York)
+       et derniers sommets / creux confirmés (fractales de `ict_swing` bougies).
+    2. Prise de liquidité (sweep) : une mèche dépasse le niveau mais la bougie clôture de l'autre côté.
+    3. Changement de structure (MSS) : dans les `ict_mss_bars` bougies qui suivent, une clôture casse le dernier
+       creux (sommet) confirmé avant le sweep, avec un déplacement qui laisse un FVG (obligatoire).
+    4. Entrée au 1er retour dans ce FVG, sur une bougie qui clôture dans le sens du trade (au plus
+       `ict_confirm_bars` bougies après le 1er contact), au plus `ict_max_age` bougies après le MSS. Annulé si une bougie clôture à travers le FVG ou dépasse l'extrême du sweep.
+    5. SL derrière l'extrême du sweep (+ `sl_buffer_atr` ATR).
+    Points de confluence : killzone (Londres 02:00-05:00 ou New York 07:00-11:00, heure de New York ; obligatoire
+    par défaut), liquidité majeure (PDH/PDL/Asie plutôt qu'un simple sommet), zone OTE / premium-discount
+    (retour d'au moins 50 % de la jambe de déplacement), tendance UT sup., déplacement fort (≥ `ict_disp_atr` ATR)."""
+    n = len(df)
+    O, H, L, C = (df[k].to_numpy(dtype=float) for k in ("Open", "High", "Low", "Close"))
+    atr = x["atr"].to_numpy(dtype=float)
+    c1L, c1S = x["c1L"].to_numpy(dtype=bool), x["c1S"].to_numpy(dtype=bool)
+    ny = df.index.tz_convert(NY)
+    mins = np.asarray(ny.hour * 60 + ny.minute)
+    days = ny_day(df.index)
+    k = int(cfg.get("ict_swing", 3))
+    mss_bars = int(cfg.get("ict_mss_bars", 20))
+    max_age = int(cfg.get("ict_max_age", 30))
+    disp_atr = cfg.get("ict_disp_atr", 2.0)
+    min_score = int(cfg.get("ict_min_score", 3))
+    need_kz = bool(cfg.get("ict_require_killzone", True))
+    confirm_bars = int(cfg.get("ict_confirm_bars", 3))
+    kzs = [(hm(a), hm(b), nm) for a, b, nm in cfg.get(
+        "ict_killzones_ny", [["02:00", "05:00", "Londres"], ["07:00", "11:00", "New York"]])]
+    buf = cfg["sl_buffer_atr"]
+
+    def killzone(i):
+        return next((nm for a, b, nm in kzs if a <= mins[i] < b), None)
+
+    sigL, sigS = np.zeros(n, dtype=bool), np.zeros(n, dtype=bool)
+    stopL, stopS = np.full(n, np.nan), np.full(n, np.nan)
+    score = np.zeros(n, dtype=int)
+    checks = np.empty(n, dtype=object)
+    trig = np.array([""] * n, dtype=object)
+    zone_txt = np.array([""] * n, dtype=object)
+
+    # niveaux de liquidité : [prix, nom, majeur ?, déjà pris ?]
+    highs, lows = [], []
+    swing_hi, swing_lo = [], []          # sommets / creux confirmés : (prix, index)
+    cur_day, d_hi, d_lo = None, -np.inf, np.inf
+    asia_hi, asia_lo, in_asia = -np.inf, np.inf, False
+    sweeps, setups = [], []
+
+    for i in range(2 * k, n):
+        # ── nouvelle journée : la veille devient PDH / PDL
+        if days[i] != cur_day:
+            if cur_day is not None and np.isfinite(d_hi):
+                highs = [lv for lv in highs if lv[1] not in ("PDH",)] + [[d_hi, "PDH", True, False]]
+                lows = [lv for lv in lows if lv[1] not in ("PDL",)] + [[d_lo, "PDL", True, False]]
+            cur_day, d_hi, d_lo = days[i], -np.inf, np.inf
+        # ── range Asie (20:00-00:00 New York) : publié à sa clôture
+        asia_now = mins[i] >= 20 * 60
+        if asia_now:
+            if not in_asia:
+                asia_hi, asia_lo = -np.inf, np.inf
+            asia_hi, asia_lo = max(asia_hi, H[i]), min(asia_lo, L[i])
+        elif in_asia and np.isfinite(asia_hi):
+            highs = [lv for lv in highs if lv[1] != "haut Asie"] + [[asia_hi, "haut Asie", True, False]]
+            lows = [lv for lv in lows if lv[1] != "bas Asie"] + [[asia_lo, "bas Asie", True, False]]
+        in_asia = asia_now
+
+        # ── structure : sommets / creux confirmés k bougies plus tard
+        p = i - k
+        if H[p] == H[p - k:p + k + 1].max():
+            swing_hi = (swing_hi + [(H[p], p)])[-6:]
+            highs = [lv for lv in highs if lv[2] or not lv[3]][-12:] + [[H[p], "sommet récent", False, False]]
+        if L[p] == L[p - k:p + k + 1].min():
+            swing_lo = (swing_lo + [(L[p], p)])[-6:]
+            lows = [lv for lv in lows if lv[2] or not lv[3]][-12:] + [[L[p], "creux récent", False, False]]
+
+        if np.isnan(atr[i]):
+            d_hi, d_lo = max(d_hi, H[i]), min(d_lo, L[i])
+            continue
+
+        # ── 1) prise de liquidité : mèche au-delà, clôture en dedans
+        for d, levels in ((-1, highs), (1, lows)):
+            hit = [lv for lv in levels if not lv[3] and
+                   ((H[i] > lv[0] and C[i] < lv[0]) if d == -1 else (L[i] < lv[0] and C[i] > lv[0]))]
+            for lv in levels:
+                if not lv[3] and ((H[i] > lv[0]) if d == -1 else (L[i] < lv[0])):
+                    lv[3] = True  # niveau dépassé : sa liquidité est prise (sweep ou vraie cassure)
+            if hit:
+                best = max(hit, key=lambda lv: (lv[2], abs(lv[0] - C[i])))
+                ref = [sp for sp in (swing_lo if d == -1 else swing_hi) if sp[1] < i]
+                if ref:
+                    sweeps = [sw for sw in sweeps if sw["dir"] != d] + [dict(
+                        dir=d, at=i, ext=H[i] if d == -1 else L[i], name=best[1], major=best[2],
+                        mss_level=ref[-1][0])]
+
+        # ── 2) changement de structure (MSS) avec déplacement + FVG
+        keep = []
+        for sw in sweeps:
+            d = sw["dir"]
+            if i - sw["at"] > mss_bars:
+                continue
+            if (H[i] > sw["ext"]) if d == -1 else (L[i] < sw["ext"]):
+                continue  # l'extrême du sweep est dépassé : ce n'était pas un sweep
+            if i > sw["at"] and ((C[i] < sw["mss_level"]) if d == -1 else (C[i] > sw["mss_level"])):
+                fvg = None
+                for q in range(i, sw["at"] + 1, -1):
+                    if d == -1 and H[q] < L[q - 2]:
+                        fvg = (H[q], L[q - 2])
+                        break
+                    if d == 1 and L[q] > H[q - 2]:
+                        fvg = (H[q - 2], L[q])
+                        break
+                leg_end = L[sw["at"]:i + 1].min() if d == -1 else H[sw["at"]:i + 1].max()
+                disp = abs(sw["ext"] - leg_end)
+                if fvg is not None:
+                    setups = [st for st in setups if st["dir"] != d] + [dict(
+                        sw, born=i, bot=fvg[0], top=fvg[1], leg_end=leg_end, strong=disp >= disp_atr * atr[i])]
+                continue  # MSS fait (avec ou sans FVG) : ce sweep est consommé
+            keep.append(sw)
+        sweeps = keep
+
+        # ── 3) entrée au 1er retour dans le FVG
+        keep = []
+        for st in setups:
+            d, bot, top = st["dir"], st["bot"], st["top"]
+            if st["born"] >= i:
+                keep.append(st)
+                continue
+            if i - st["born"] > max_age:
+                continue
+            if (C[i] > top or H[i] > st["ext"]) if d == -1 else (C[i] < bot or L[i] < st["ext"]):
+                continue  # FVG traversé ou sweep invalidé
+            if d == -1:
+                st["leg_end"] = min(st["leg_end"], L[i])
+                touched, confirm = H[i] >= bot, C[i] < O[i] and C[i] <= top
+                retr = (H[i] - st["leg_end"]) / (st["ext"] - st["leg_end"]) if st["ext"] > st["leg_end"] else 0.0
+            else:
+                st["leg_end"] = max(st["leg_end"], H[i])
+                touched, confirm = L[i] <= top, C[i] > O[i] and C[i] >= bot
+                retr = (st["leg_end"] - L[i]) / (st["leg_end"] - st["ext"]) if st["leg_end"] > st["ext"] else 0.0
+            if touched and st.get("touch") is None:
+                st["touch"] = i
+            if st.get("touch") is None:
+                keep.append(st)
+                continue
+            if i - st["touch"] > confirm_bars:
+                continue  # pas de réaction après le 1er retour : setup consommé
+            if not confirm or sigL[i] or sigS[i]:
+                keep.append(st)
+                continue
+            kz = killzone(i)
+            htf = bool(c1L[i] if d == 1 else c1S[i])
+            ck = [kz is not None, bool(st["major"]), bool(retr >= 0.5), htf, bool(st["strong"])]
+            sc = int(sum(ck))
+            if (kz or not need_kz) and sc >= min_score:
+                if d == 1:
+                    sigL[i], stopL[i] = True, st["ext"] - buf * atr[i]
+                else:
+                    sigS[i], stopS[i] = True, st["ext"] + buf * atr[i]
+                score[i], checks[i] = sc, ck
+                trig[i] = f"ICT sweep {st['name']} + MSS + FVG"
+                zone_txt[i] = (f"Liquidité prise : {st['name']} {px(st['ext'])} (mèche du "
+                               f"{hhmm(df.index[st['at']])}), MSS au {hhmm(df.index[st['born']])}, "
+                               f"FVG {px(bot)} – {px(top)}, retour de {retr * 100:.0f} % de la jambe"
+                               + (f", killzone {kz}" if kz else ", hors killzone"))
+        setups = keep
+        d_hi, d_lo = max(d_hi, H[i]), min(d_lo, L[i])
+
+    x["ictL"], x["ictS"] = sigL, sigS
+    x["ictStopL"], x["ictStopS"] = stopL, stopS
+    x["ictScore"], x["ictChecks"], x["ictTrig"], x["ictZone"] = score, checks, trig, zone_txt
+
+
 # ───────────────────────────── trade simulation (same rules as the indicator) ─────────────────────────────
 def manage_bar(t, hi, lo, ts, cfg):
     """Gère un trade ouvert sur une bougie (SL, TP1 → break-even, TP2 → SL au TP1, TP3). Retourne (événements, clôturé)."""
@@ -389,6 +562,9 @@ def manage_bar(t, hi, lo, ts, cfg):
     return events, closed
 
 
+ZONE_METHODS = ("ob", "ict")
+
+
 def simulate(df, x, cfg, method="confluence"):
     """Replays the strategy bar by bar. Returns (events, open_trade)."""
     p1f = cfg["tp1_percent"] / 100.0
@@ -424,14 +600,14 @@ def simulate(df, x, cfg, method="confluence"):
         # 2) new signal (one trade at a time)
         if t is None and not (cfg["daily_stop"] and day_locked):
             row = x.iloc[i]
-            if method == "ob":
-                sig = 1 if row["obL"] else (-1 if row["obS"] else 0)
+            if method in ZONE_METHODS:
+                sig = 1 if row[method + "L"] else (-1 if row[method + "S"] else 0)
             else:
                 sig = 1 if row["longSetup"] else (-1 if row["shortSetup"] else 0)
             if sig != 0 and not np.isnan(row["atr"]):
                 atr = row["atr"]
-                if method == "ob":
-                    sl = row["obStopL"] if sig == 1 else row["obStopS"]
+                if method in ZONE_METHODS:
+                    sl = row[method + "StopL"] if sig == 1 else row[method + "StopS"]
                     if abs(C[i] - sl) > cfg["max_sl_atr"] * atr or (C[i] - sl) * sig <= 0:
                         continue  # bloc trop loin du prix : pas de trade
                 else:
@@ -455,9 +631,9 @@ def simulate(df, x, cfg, method="confluence"):
                         checks=[bool(row[k + ("L" if lng else "S")]) for k in ("c1", "c2", "c3", "c4")] + [bool(row["c5"])],
                         has_tp3=has_tp3, opened=ts, method=method,
                     )
-                    if method == "ob":
-                        t.update(score=int(row["obScore"]), trigger=row["obTrig"], checks=list(row["obChecks"]),
-                                 detail=row["obZone"])
+                    if method in ZONE_METHODS:
+                        t.update(score=int(row[method + "Score"]), trigger=row[method + "Trig"],
+                                 checks=list(row[method + "Checks"]), detail=row[method + "Zone"])
                     events.append(dict(time=ts, type="entry", trade=dict(t)))
     return events, t
 
@@ -516,10 +692,11 @@ def hhmm(ts):
     return ts.tz_convert(PARIS).strftime("%d/%m %H:%M")
 
 
-METHOD_LABEL = {"confluence": "Confluence Pro", "ob": "Order block (SMC)", "carnet": "Carnet d'ordre"}
+METHOD_LABEL = {"confluence": "Confluence Pro", "ob": "Order block (SMC)", "ict": "ICT (liquidité + FVG)", "carnet": "Carnet d'ordre"}
 CHECK_LABELS = {
     "confluence": ["Tendance UT sup.", "EMA 50/200", "ADX", "RSI", "Volume"],
     "ob": ["Tendance UT sup.", "FVG dans l'impulsion", "Zone Fibo ≥ 50 %", "Volume de l'impulsion", "EMA 50/200"],
+    "ict": ["Killzone", "Liquidité majeure (veille/Asie)", "Zone OTE ≥ 50 %", "Tendance UT sup.", "Déplacement fort"],
     "carnet": ["Mur stable", "Déséquilibre du carnet", "Delta acheteurs/vendeurs", "Mur tenu (absorption)", "Tendance UT sup."],
 }
 METHOD_HELP = {
@@ -527,6 +704,9 @@ METHOD_HELP = {
     "ob": "Smart Money / order block : une impulsion casse la structure (BOS, ou CHoCH si elle inverse la tendance), "
           "laisse un FVG, puis le prix revient pour la 1re fois dans le dernier bloc opposé avant l'impulsion (l'order block) "
           "et y clôture une bougie de rejet ; SL derrière le bloc",
+    "ict": "ICT : le prix prend la liquidité d'un niveau évident (plus haut/bas de la veille, du range Asie ou d'un sommet "
+           "récent) par une mèche, puis change de structure (MSS) avec un déplacement qui laisse un FVG ; entrée au 1er "
+           "retour dans ce FVG, de préférence pendant une killzone (Londres ou New York) ; SL derrière la mèche du sweep",
     "carnet": "carnet d'ordres réel de Kraken PAXG/USD (or tokenisé) : le prix revient sur un gros mur d'ordres stable "
               "(présent sur plusieurs lectures, pour écarter le spoofing), le carnet penche du même côté et le delta "
               "acheteurs-vendeurs des transactions récentes confirme ; SL derrière le mur",
@@ -1111,9 +1291,10 @@ Un système automatique (indicateur « Confluence Pro ») propose un trade. Ton 
 - Annonces économiques : éviter d'entrer dans les 30 minutes avant ou après une annonce USD à fort impact (CPI, NFP, FOMC, PCE…).
 - Gestion du risque (Van Tharp, Mark Douglas) : penser en R et en probabilités, être sélectif, ne garder que les configurations au-dessus de la moyenne.
 
-Le signal vient d'une de ces trois méthodes (indiquée dans le message) ; juge-le selon SA logique :
+Le signal vient d'une de ces quatre méthodes (indiquée dans le message) ; juge-le selon SA logique :
 - Confluence Pro : indicateurs de tendance et de momentum, déclenchés par un pullback, une cassure ou la cassure du range d'ouverture.
 - Order block (SMC) : vérifie que la cassure de structure (BOS/CHoCH) est nette, que l'impulsion a laissé un FVG, que le bloc est frais (1er retour), que le prix est en zone discount pour un achat (premium pour une vente) et qu'aucune liquidité évidente (égaux hauts/bas) ne reste à prendre juste derrière le SL.
+- ICT : vérifie que la liquidité prise est évidente (plus haut/bas de la veille ou du range Asie de préférence), que la mèche du sweep est franche et rejetée, que le MSS se fait avec un vrai déplacement (grandes bougies) et laisse un FVG net, que l'entrée est en zone premium pour une vente (discount pour un achat) et pendant une killzone, et qu'il reste de la liquidité opposée à viser pour les TP.
 - Carnet d'ordre : vérifie que le mur est proche, que le prix le respecte (absorption) et que le delta confirme ; rappelle-toi que les murs peuvent être retirés (spoofing) et que le carnet de PAXG (or tokenisé sur Kraken) est moins profond que le vrai marché de l'or : la structure du graphique doit aller dans le même sens.
 Tu reçois le graphique, les niveaux clés avec leur distance en R, les indicateurs, les annonces, les titres de presse récents sur l'or, le résultat de la « Time Machine » (simulation Monte Carlo des prochaines heures et historique des signaux passés) et les 40 dernières bougies.
 Les titres de presse sont des pistes, pas des faits : ne t'appuie pas sur un titre seul. La Time Machine est une simulation, pas une prédiction : utilise-la comme un contrôle de réalité (si le SL sort plus souvent que le TP1, sois plus exigeant).
@@ -1666,7 +1847,7 @@ def run_carnet(cfg, state):
     state["decisions"][tid] = dec
     if dec in SENT_DECISIONS or dec in FILTERED_DECISIONS:
         st["open"], st["checked"] = _trade_to_json(t), t["opened"].isoformat()
-BOT_VERSION = "2.1-3methodes"
+BOT_VERSION = "2.2-ict"
 
 
 def run_once(cfg, state):
@@ -1678,15 +1859,19 @@ def run_once(cfg, state):
         )
     elif state.get("version") != BOT_VERSION:
         send(
-            "🆕 *Bot XAUUSD mis à jour : 3 méthodes, toutes validées par Claude*\n"
+            "🆕 *Bot XAUUSD mis à jour : 4 méthodes, toutes validées par Claude*\n"
             "• 📈 *Confluence Pro* : la méthode actuelle (tendance, EMA, ADX, RSI, volume)\n"
             "• 🧱 *Order block (SMC)* : cassure de structure (BOS/CHoCH) + FVG, entrée au 1er retour dans le bloc, SL derrière\n"
+            "• 🎯 *ICT (nouveau)* : prise de liquidité (veille, Asie, sommets) + MSS + FVG, entrée au retour dans le FVG "
+            "pendant les killzones Londres / New York, SL derrière la mèche\n"
+            "• 📈 Confluence Pro : score minimum relevé à 5/5\n"
             "• 📚 *Carnet d'ordre* : gros mur stable dans le carnet Kraken PAXG/USD + déséquilibre + delta acheteurs/vendeurs\n"
             "Chaque message indique la méthode utilisée. Claude analyse chaque signal avant de te l'envoyer."
         )
     state["version"] = BOT_VERSION
     sim_cfg = dict(cfg, daily_stop=False)  # le stop journalier est géré sur les trades réellement envoyés
-    methods = ["confluence"] + (["ob"] if cfg.get("ob_enabled", True) else [])
+    methods = (["confluence"] + (["ob"] if cfg.get("ob_enabled", True) else [])
+               + (["ict"] if cfg.get("ict_enabled", True) else []))
     for tf in cfg["timeframes"]:
         if tf not in TIMEFRAMES:
             print(f"{tf} : unité de temps non gérée ({list(TIMEFRAMES)})")
@@ -1790,6 +1975,17 @@ def run_test(cfg, state=None):
                      + (f" · trade en cours ({'ACHAT' if open_ob['dir'] == 1 else 'VENTE'})" if open_ob else ""))
             except Exception as e:  # noqa: BLE001
                 item(False, "Order block (SMC)", str(e)[:150])
+        if x is not None and cfg.get("ict_enabled", True):
+            try:
+                ev_i, open_i = simulate(df, x, dict(cfg, daily_stop=False), "ict")
+                ent = [e_["trade"] for e_ in ev_i if e_["type"] == "exit"]
+                wins = sum(1 for p_ in ent if p_["hit1"])
+                item(True, f"ICT {tf}",
+                     f"{sum(1 for e_ in ev_i if e_['type'] == 'entry')} signaux sur l'historique · TP1 atteint {wins}/{len(ent)}"
+                     + (f" · moyenne {np.mean([p_['realized'] for p_ in ent]):+.2f}R" if ent else "")
+                     + (f" · trade en cours ({'ACHAT' if open_i['dir'] == 1 else 'VENTE'})" if open_i else ""))
+            except Exception as e:  # noqa: BLE001
+                item(False, "ICT", str(e)[:150])
     elif df is not None:
         item(False, "Indicateur Confluence Pro", f"pas assez de bougies ({len(df)})")
 

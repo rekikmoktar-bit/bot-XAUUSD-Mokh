@@ -9,7 +9,7 @@
   "risk_percent": 1.0,
   "direction": "both",
   "entry_mode": "both",
-  "min_score": 4,
+  "min_score": 5,
   "pullback_lookback": 5,
   "donchian_length": 20,
   "htf_ema_length": 50,
@@ -61,5 +61,25 @@
   ],
   "max_trades_per_day": 20,
   "friday_last_entry_ny": "15:00",
-  "friday_close_warning_ny": "16:30"
+  "friday_close_warning_ny": "16:30",
+  "ict_enabled": true,
+  "ict_require_killzone": true,
+  "ict_killzones_ny": [
+    [
+      "02:00",
+      "05:00",
+      "Londres"
+    ],
+    [
+      "07:00",
+      "11:00",
+      "New York"
+    ]
+  ],
+  "ict_min_score": 3,
+  "ict_swing": 3,
+  "ict_mss_bars": 20,
+  "ict_max_age": 30,
+  "ict_confirm_bars": 3,
+  "ict_disp_atr": 2.0
 }
