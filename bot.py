@@ -746,6 +746,58 @@ def position_size(t, cfg):
                 min_lot=cfg.get("min_lot", 0.01), min_loss=cfg.get("min_lot", 0.01) * oz_per_lot * t["risk"])
 
 
+def stars_of(t, verdict=None):
+    """Note du setup sur 5 étoiles : confiance de Claude /10 → /5 (par pas de 0,5), sinon score de la méthode."""
+    if verdict:
+        v = round(verdict.get("confiance", 0)) / 2
+    else:
+        v = float(t.get("score", 0))
+    return max(0.5, min(5.0, round(v * 2) / 2))
+
+
+def entry_zone(t, cfg):
+    """Zone d'entrée : du prix du signal vers le SL, sur `entry_zone_r` × 1R (0,3 R par défaut)."""
+    e, w = t["entry"], cfg.get("entry_zone_r", 0.3) * t["risk"]
+    return (e, e + w) if t["dir"] == -1 else (e - w, e)
+
+
+def format_signal(t, tf, cfg, verdict=None, note=""):
+    """Message de trade au format « PRÉVISION » (court)."""
+    sym = cfg.get("symbol_name", "XAUUSD")
+    lo, hi = entry_zone(t, cfg)
+    st = stars_of(t, verdict)
+    st_txt = f"{st:g}".replace(".", ",")
+    ps = position_size(t, cfg)
+    lines = [
+        f"{'🟢' if t['dir'] == 1 else '🔴'} *PRÉVISION {'BUY' if t['dir'] == 1 else 'SELL'} {sym} (Gold)*",
+        "",
+        f"Zone d'entrée : {px(lo)} - {px(hi)}",
+        "",
+        f"🎯 TP1 : {px(t['tp1'])}",
+        "",
+        f"🎯 TP2 : {px(t['tp2'])}",
+        "",
+    ]
+    if t.get("has_tp3", True):
+        lines += [f"🎯 TP3 : {px(t['tp3'])}", ""]
+    lines += [
+        "🎯 TP4 : Ouvert + Swing",
+        "",
+        f"✋ SL : {px(t['sl0'])}",
+        "",
+        f"Setup {st_txt} ⭐️",
+        "",
+        f"_{METHOD_LABEL[method_of(t)]} · {tf} · {ps['lots']:.2f} lot_",
+    ]
+    if verdict:
+        lines.append(f"🧠 {verdict.get('resume', '')}")
+        if verdict.get("vigilance"):
+            lines.append(f"⚠️ {verdict['vigilance']}")
+    if note:
+        lines.append(note)
+    return "\n".join(lines)
+
+
 def format_event(ev, tf, cfg, source):
     t = ev.get("trade", {})
     sym = cfg.get("symbol_name", "XAUUSD")
@@ -1214,8 +1266,9 @@ def risk_check(t, tf, cfg, state, ts):
 
     passed = all(ok for ok, _ in checks)
     head = f"🛡️ *Contrôle du risque : {'PASS' if passed else 'BLOCK'}* ({sum(ok for ok, _ in checks)}/{len(checks)})"
-    shown = checks if not passed else [c for c in checks[:1]]
-    return passed, "\n".join([head] + [("✅ " if ok else "⛔ ") + txt for ok, txt in shown])
+    if not passed:
+        return passed, " · ".join(txt for ok, txt in checks if not ok)
+    return passed, "\n".join([head] + ["✅ " + checks[0][1]])
 
 
 # ───────────────────────────── graphique ─────────────────────────────
@@ -1300,7 +1353,7 @@ Tu reçois le graphique, les niveaux clés avec leur distance en R, les indicate
 Les titres de presse sont des pistes, pas des faits : ne t'appuie pas sur un titre seul. La Time Machine est une simulation, pas une prédiction : utilise-la comme un contrôle de réalité (si le SL sort plus souvent que le TP1, sois plus exigeant).
 Sois sélectif mais juste : rejette les trades médiocres, accepte les bons. Ne modifie pas l'entrée, le SL ni les TP.
 Réponds UNIQUEMENT avec un objet JSON valide, en français, sans texte autour :
-{"decision": "PRENDRE" ou "EVITER", "confiance": entier de 1 à 10, "resume": "une phrase", "raisons": ["raison 1", "raison 2", "raison 3"], "vigilance": "le principal point à surveiller pendant le trade"}"""
+{"decision": "PRENDRE" ou "EVITER", "confiance": entier de 1 à 10, "resume": "une phrase courte (20 mots max)", "raisons": ["raison 1", "raison 2", "raison 3"], "vigilance": "le principal point à surveiller, en quelques mots"}"""
 
 
 def ask_claude(png, context, t, tf, cfg):
@@ -1377,12 +1430,8 @@ f"Entrée {px(t['entry'])} · SL {px(t['sl0'])} (risque {t['risk']:.2f} $ = 1R) 
 
 def format_verdict(v):
     ok = v["decision"] == "PRENDRE"
-    lines = [f"🧠 *Analyse Claude : {'✅ PRENDRE' if ok else '🚫 ÉVITER'}* · confiance {v['confiance']}/10",
-             v.get("resume", "")]
-    lines += [f"• {r}" for r in v.get("raisons", [])[:4]]
-    if v.get("vigilance"):
-        lines.append(f"⚠️ À surveiller : {v['vigilance']}")
-    return "\n".join(lines)
+    return (f"🧠 Claude : {'✅ PRENDRE' if ok else '🚫 ÉVITER'} · {v['confiance']}/10\n"
+            f"{v.get('resume', '')}")
 
 
 def send_photo(png, caption=""):
@@ -1414,8 +1463,6 @@ def send_photo(png, caption=""):
 
 def review_signal(df, x, t, tf, cfg, source, state, events=()):
     """Décide si un signal est envoyé. Retourne la décision."""
-    ev = dict(time=t["opened"], type="entry", trade=t)
-    base_msg = format_event(ev, tf, cfg, source)
     last = df.index[-1]
 
     # stop journalier : seulement sur les trades réellement envoyés
@@ -1440,7 +1487,7 @@ def review_signal(df, x, t, tf, cfg, source, state, events=()):
     if not passed:
         print(f"{tf} : signal bloqué par le contrôle du risque\n{risk_txt.replace('*', '')}")
         if cfg.get("send_rejected", False):
-            send(f"🚫 Signal {sig_name(t, tf)} bloqué\n{risk_txt}")
+            send(f"🚫 {sig_name(t, tf)} bloqué : {risk_txt}")
         return "RISQUE"
 
     # Time Machine : rejoue le trade avant de le prendre
@@ -1454,12 +1501,11 @@ def review_signal(df, x, t, tf, cfg, source, state, events=()):
             if mc and min_tp1 and mc["tp1"] * 100 < min_tp1:
                 print(f"{tf} : signal écarté par la Time Machine (TP1 avant SL {mc['tp1'] * 100:.0f} % < {min_tp1} %)")
                 if cfg.get("send_rejected", False):
-                    send(f"🚫 Signal {sig_name(t, tf)} écarté\n{tm_txt}")
+                    send(f"🚫 {sig_name(t, tf)} écarté par la Time Machine (TP1 avant SL {mc['tp1'] * 100:.0f} %)")
                 return "TM"
         except Exception as e:  # noqa: BLE001
             print(f"{tf} : Time Machine impossible ({e})")
-    extra = "\n\n".join(s for s in (tm_txt, risk_txt) if s)
-    base_msg = base_msg + "\n\n" + extra
+    base_msg = format_signal(t, tf, cfg)
 
     png = chart_png(df, x, t, tf, cfg)
     if not cfg.get("ai_review", True):
@@ -1472,7 +1518,7 @@ def review_signal(df, x, t, tf, cfg, source, state, events=()):
         print(f"{tf} : {err}")
         if cfg.get("if_ai_fails", "send") == "send":
             send_photo(png, f"Signal {sig_name(t, tf)}")
-            send(base_msg + f"\n\n⚠️ Analyse Claude indisponible ({err[:120]}). Vérifie le graphique toi-même.")
+            send(format_signal(t, tf, cfg, note="⚠️ Analyse Claude indisponible : vérifie le graphique toi-même."))
             return "SANS_IA"
         return "ERREUR_IA"
 
@@ -1480,10 +1526,10 @@ def review_signal(df, x, t, tf, cfg, source, state, events=()):
     print(f"{tf} : Claude → {verdict['decision']} {verdict['confiance']}/10 · {verdict.get('resume', '')}")
     if approved:
         send_photo(png, f"{sig_name(t, tf)} · confiance {verdict['confiance']}/10")
-        send(base_msg + "\n\n" + format_verdict(verdict))
+        send(format_signal(t, tf, cfg, verdict))
         return "PRENDRE"
     if cfg.get("send_rejected", False):
-        send(f"🚫 Signal {sig_name(t, tf)} rejeté par Claude\n" + format_verdict(verdict))
+        send(f"🚫 {sig_name(t, tf)} rejeté ({verdict['confiance']}/10) : {verdict.get('resume', '')}")
     return "EVITER"
 
 
@@ -1608,7 +1654,7 @@ def process_events(df, x, tf, method, events, open_trade, cfg, source, state):
             tid = tid_of(tf, method, open_trade["opened"])
             state["decisions"][tid] = "SANS_IA"
             ev = dict(time=open_trade["opened"], type="entry", trade=open_trade)
-            send("(trade déjà en cours au démarrage, non analysé)\n" + format_event(ev, tf, cfg, source))
+            send("(trade déjà en cours au démarrage, non analysé)\n" + format_signal(open_trade, tf, cfg))
         # nouvelle méthode : on commence à surveiller à partir de maintenant, sans renvoyer le passé
     else:
         for e in [e for e in events if e["time"] > pd.Timestamp(prev)][-10:]:
@@ -1847,7 +1893,7 @@ def run_carnet(cfg, state):
     state["decisions"][tid] = dec
     if dec in SENT_DECISIONS or dec in FILTERED_DECISIONS:
         st["open"], st["checked"] = _trade_to_json(t), t["opened"].isoformat()
-BOT_VERSION = "2.2-ict"
+BOT_VERSION = "2.3-prevision"
 
 
 def run_once(cfg, state):
@@ -1859,14 +1905,10 @@ def run_once(cfg, state):
         )
     elif state.get("version") != BOT_VERSION:
         send(
-            "🆕 *Bot XAUUSD mis à jour : 4 méthodes, toutes validées par Claude*\n"
-            "• 📈 *Confluence Pro* : la méthode actuelle (tendance, EMA, ADX, RSI, volume)\n"
-            "• 🧱 *Order block (SMC)* : cassure de structure (BOS/CHoCH) + FVG, entrée au 1er retour dans le bloc, SL derrière\n"
-            "• 🎯 *ICT (nouveau)* : prise de liquidité (veille, Asie, sommets) + MSS + FVG, entrée au retour dans le FVG "
-            "pendant les killzones Londres / New York, SL derrière la mèche\n"
-            "• 📈 Confluence Pro : score minimum relevé à 5/5\n"
-            "• 📚 *Carnet d'ordre* : gros mur stable dans le carnet Kraken PAXG/USD + déséquilibre + delta acheteurs/vendeurs\n"
-            "Chaque message indique la méthode utilisée. Claude analyse chaque signal avant de te l'envoyer."
+            "🆕 *Bot XAUUSD mis à jour*\n"
+            "• Nouveau format des trades : PRÉVISION BUY/SELL, zone d'entrée, TP1 à TP4, SL et note du setup en ⭐️\n"
+            f"• Score minimum Confluence baissé à {cfg['min_score']}/5, confiance Claude minimum {cfg.get('ai_min_confidence', 6)}/10\n"
+            "• Explications raccourcies : une phrase de Claude + le point à surveiller\n"
         )
     state["version"] = BOT_VERSION
     sim_cfg = dict(cfg, daily_stop=False)  # le stop journalier est géré sur les trades réellement envoyés
@@ -2054,10 +2096,7 @@ def run_test(cfg, state=None):
     if t is not None:
         if png:
             send_photo(png, "🧪 TEST : graphique envoyé à Claude (faux signal)")
-        extra = "\n\n".join(s_ for s_ in (tm_txt, risk_txt) if s_)
-        msg = format_event(dict(time=df.index[-1], type="entry", trade=t), tf, cfg, "test")
-        send("🧪 *FAUX signal de test sur les prix actuels : ne pas trader*\n" + msg + "\n\n" + extra
-             + ("\n\n" + format_verdict(verdict) if verdict else ""))
+        send("🧪 *FAUX signal de test sur les prix actuels : ne pas trader*\n\n" + format_signal(t, tf, cfg, verdict))
 
 
 # ───────────────────────────── commandes Telegram (/test, /aide) ─────────────────────────────
