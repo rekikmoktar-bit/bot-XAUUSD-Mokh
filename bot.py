@@ -680,6 +680,11 @@ def px(p):
     return f"{p:,.2f}".replace(",", " ")
 
 
+def pxr(p):
+    """Prix arrondi au dollar, sans séparateur (format des messages PRÉVISION : 3715)."""
+    return f"{p:.0f}"
+
+
 def usd(d):
     return f"{d:+,.2f} $".replace(",", " ")
 
@@ -761,33 +766,34 @@ def entry_zone(t, cfg):
     return (e, e + w) if t["dir"] == -1 else (e - w, e)
 
 
-def format_signal(t, tf, cfg, verdict=None, note=""):
-    """Message de trade au format « PRÉVISION » (court)."""
+def format_signal(t, tf, cfg, verdict=None, note="", status=""):
+    """Message de trade au format « PRÉVISION » (court), aussi pour les trades non validés (`status` en tête)."""
     sym = cfg.get("symbol_name", "XAUUSD")
     lo, hi = entry_zone(t, cfg)
     st = stars_of(t, verdict)
     st_txt = f"{st:g}".replace(".", ",")
     ps = position_size(t, cfg)
-    lines = [
+    lines = ([status, ""] if status else []) + [
         f"{'🟢' if t['dir'] == 1 else '🔴'} *PRÉVISION {'BUY' if t['dir'] == 1 else 'SELL'} {sym} (Gold)*",
         "",
-        f"Zone d'entrée : {px(lo)} - {px(hi)}",
+        f"Zone d’entrée : {np.floor(lo):.0f} - {np.ceil(hi):.0f}",  # arrondie vers l'extérieur
         "",
-        f"🎯 TP1 : {px(t['tp1'])}",
+        f"🎯 TP1 : {pxr(t['tp1'])}",
         "",
-        f"🎯 TP2 : {px(t['tp2'])}",
+        f"🎯 TP2 : {pxr(t['tp2'])}",
         "",
     ]
     if t.get("has_tp3", True):
-        lines += [f"🎯 TP3 : {px(t['tp3'])}", ""]
+        lines += [f"🎯 TP3 : {pxr(t['tp3'])}", ""]
     lines += [
         "🎯 TP4 : Ouvert + Swing",
         "",
-        f"✋ SL : {px(t['sl0'])}",
+        f"✋ SL : {pxr(t['sl0'])}",
         "",
         f"Setup {st_txt} ⭐️",
         "",
-        f"_{METHOD_LABEL[method_of(t)]} · {tf} · {ps['lots']:.2f} lot_",
+        f"_{METHOD_LABEL[method_of(t)]} · {tf} · "
+        + (f"{ps['lots']:.2f} lot_" if ps["lots"] >= ps["min_lot"] - 1e-9 else f"< {ps['min_lot']:.2f} lot_"),
     ]
     if verdict:
         lines.append(f"🧠 {verdict.get('resume', '')}")
@@ -1479,7 +1485,7 @@ def review_signal(df, x, t, tf, cfg, source, state, events=()):
     if cfg.get("news_filter", True) and block and abs(block[1]) <= cfg.get("news_block_minutes", 30):
         print(f"{tf} : signal bloqué par l'annonce « {block[0]} »")
         if cfg.get("send_rejected", False):
-            send(f"🚫 Signal {sig_name(t, tf)} ignoré : annonce USD à fort impact « {block[0]} » toute proche.")
+            send(format_signal(t, tf, cfg, status=f"🚫 *NON VALIDÉ* · annonce USD à fort impact « {block[0]} » toute proche"))
         return "NEWS"
 
     # Risk Manager : un trade qui dépasse tes limites n'est jamais envoyé
@@ -1487,7 +1493,7 @@ def review_signal(df, x, t, tf, cfg, source, state, events=()):
     if not passed:
         print(f"{tf} : signal bloqué par le contrôle du risque\n{risk_txt.replace('*', '')}")
         if cfg.get("send_rejected", False):
-            send(f"🚫 {sig_name(t, tf)} bloqué : {risk_txt}")
+            send(format_signal(t, tf, cfg, status=f"🚫 *NON VALIDÉ* · contrôle du risque : {risk_txt}"))
         return "RISQUE"
 
     # Time Machine : rejoue le trade avant de le prendre
@@ -1501,7 +1507,8 @@ def review_signal(df, x, t, tf, cfg, source, state, events=()):
             if mc and min_tp1 and mc["tp1"] * 100 < min_tp1:
                 print(f"{tf} : signal écarté par la Time Machine (TP1 avant SL {mc['tp1'] * 100:.0f} % < {min_tp1} %)")
                 if cfg.get("send_rejected", False):
-                    send(f"🚫 {sig_name(t, tf)} écarté par la Time Machine (TP1 avant SL {mc['tp1'] * 100:.0f} %)")
+                    send(format_signal(t, tf, cfg, status=f"🚫 *NON VALIDÉ* · Time Machine : TP1 avant SL "
+                                                          f"{mc['tp1'] * 100:.0f} % seulement"))
                 return "TM"
         except Exception as e:  # noqa: BLE001
             print(f"{tf} : Time Machine impossible ({e})")
@@ -1529,7 +1536,7 @@ def review_signal(df, x, t, tf, cfg, source, state, events=()):
         send(format_signal(t, tf, cfg, verdict))
         return "PRENDRE"
     if cfg.get("send_rejected", False):
-        send(f"🚫 {sig_name(t, tf)} rejeté ({verdict['confiance']}/10) : {verdict.get('resume', '')}")
+        send(format_signal(t, tf, cfg, verdict, status=f"🚫 *NON VALIDÉ* par Claude ({verdict['confiance']}/10)"))
     return "EVITER"
 
 
