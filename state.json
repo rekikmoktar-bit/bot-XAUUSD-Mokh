@@ -1,10 +1,10 @@
 {
  "last": {
-  "5m": "2026-12-15T19:55:00+00:00",
+  "5m": "2026-12-15T20:00:00+00:00",
   "15m": "2026-12-15T19:45:00+00:00",
   "15m|ob": "2026-12-15T19:45:00+00:00",
-  "5m|ob": "2026-12-15T19:55:00+00:00",
-  "5m|ict": "2026-12-15T19:55:00+00:00",
+  "5m|ob": "2026-12-15T20:00:00+00:00",
+  "5m|ict": "2026-12-15T20:00:00+00:00",
   "15m|ict": "2026-12-15T19:45:00+00:00"
  },
  "journal": [
@@ -874,6 +874,17 @@
    "kind": "stop",
    "ok": false,
    "dec": "EVITER"
+  },
+  {
+   "t": "2026-12-15T20:00:00+00:00",
+   "week": "2026-S51",
+   "tf": "5m",
+   "dir": -1,
+   "method": "carnet",
+   "r": -1.0,
+   "kind": "stop",
+   "ok": false,
+   "dec": "EVITER"
   }
  ],
  "last_report": "2026-S50",
@@ -967,42 +978,11 @@
  "warned": [],
  "tg_offset": 541853485,
  "carnet": {
-  "open": {
-   "dir": -1,
-   "entry": 3713.0099999999998,
-   "stop": 3716.7375520308633,
-   "sl0": 3716.7375520308633,
-   "risk": 3.727552030863535,
-   "tp1": 3709.2824479691362,
-   "tp2": 3705.5548959382727,
-   "tp3": 3701.827343907409,
-   "hit1": false,
-   "hit2": false,
-   "remaining": 1.0,
-   "realized": 0.0,
-   "stop_r": -1.0,
-   "has_tp3": true,
-   "opened": "2026-12-15T19:25:00+00:00",
-   "method": "carnet",
-   "score": 4,
-   "checks": [
-    true,
-    true,
-    true,
-    true,
-    false
-   ],
-   "trigger": "Mur vendeur \u00e0 3 715.38\u20133 716.00 (6.8\u00d7 la taille moyenne)",
-   "detail": "Carnet Kraken PAXG/USD (3 lectures) : d\u00e9s\u00e9quilibre -24 % (acheteurs 34.9 oz / vendeurs 57.7 oz \u00e0 \u00b14.94 $) \u00b7 delta 15 min -4.55 oz sur 5.00 oz \u00e9chang\u00e9es \u00b7 spread 0.01 $ \u00b7 murs acheteurs : aucun \u00b7 murs vendeurs : 3 715.38 (6.8\u00d7)"
-  },
-  "checked": "2026-12-15T19:55:00+00:00",
+  "open": null,
+  "checked": "2026-12-15T20:00:00+00:00",
   "last_signal": "2026-12-15T19:25:00+00:00"
  },
  "calage": [
-  [
-   1797361549,
-   18.47
-  ],
   [
    1797361861,
    18.74
@@ -1046,6 +1026,10 @@
   [
    1797364900,
    18.77
+  ],
+  [
+   1797365155,
+   18.71
   ]
  ],
  "calage_trades": {
