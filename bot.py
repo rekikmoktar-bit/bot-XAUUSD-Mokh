@@ -162,6 +162,31 @@ def orb_signals(df, cfg):
     return up, dn, name, rhi_out, rlo_out
 
 
+# PAXG (Kraken) bouge moins que le vrai XAUUSD : ATR mesuré ~1,6× plus petit en 5m et ~1,4× en 15m (14-15/12/2026).
+PAXG_ATR_FACTOR = {"1m": 1.6, "5m": 1.6, "15m": 1.4, "30m": 1.3, "1h": 1.2}
+# Distance minimum du SL, en ATR du vrai XAUUSD (sous cette distance, le bruit du marché sort le trade).
+MIN_SL_ATR = {"1m": 2.5, "5m": 2.5, "15m": 2.0, "30m": 2.0, "1h": 2.0}
+
+
+def per_tf(cfg, key, tf, default):
+    """Réglage par unité de temps : {"5m": 2.5, "15m": 2.0}, ou un seul nombre pour toutes."""
+    v = cfg.get(key, default)
+    return float(v.get(tf, default.get(tf, 2.0)) if isinstance(v, dict) else v)
+
+
+def stop_level(price, sl, d, row, cfg, skip_far=False):
+    """SL définitif : jamais plus près que le minimum en ATR réel. Trop loin : SL de secours, ou None si `skip_far`."""
+    atr, floor = float(row["atrSL"]), float(row["minSL"])
+    far = cfg["max_sl_atr"] * atr
+    if skip_far and (abs(price - sl) > far or (price - sl) * d <= 0):
+        return None
+    if abs(price - sl) > far or (price - sl) * d <= 0:
+        sl = price - d * cfg["atr_stop"] * atr
+    if abs(price - sl) < floor:
+        sl = price - d * floor
+    return sl
+
+
 def compute(df, cfg, htf_rule):
     c, h, l, o = df["Close"], df["High"], df["Low"], df["Open"]
     x = pd.DataFrame(index=df.index)
@@ -169,6 +194,9 @@ def compute(df, cfg, htf_rule):
     x["emaM"] = ema(c, cfg["ema_mid"])
     x["emaS"] = ema(c, cfg["ema_slow"])
     x["atr"] = rma(true_range(df), cfg["atr_length"])
+    tf = next((k for k, v in HTF.items() if v == htf_rule), "5m")
+    x["atrSL"] = x["atr"] * (per_tf(cfg, "paxg_atr_factor", tf, PAXG_ATR_FACTOR) if df.attrs.get("paxg") else 1.0)
+    x["minSL"] = x["atrSL"] * per_tf(cfg, "min_sl_atr", tf, MIN_SL_ATR)
     x["rsi"] = rsi(c, cfg["rsi_length"])
     di_p, di_m, adx = dmi(df, cfg["adx_length"])
     x["diP"], x["diM"], x["adx"] = di_p, di_m, adx
@@ -605,17 +633,14 @@ def simulate(df, x, cfg, method="confluence"):
             else:
                 sig = 1 if row["longSetup"] else (-1 if row["shortSetup"] else 0)
             if sig != 0 and not np.isnan(row["atr"]):
-                atr = row["atr"]
-                if method in ZONE_METHODS:
+                zone = method in ZONE_METHODS
+                if zone:
                     sl = row[method + "StopL"] if sig == 1 else row[method + "StopS"]
-                    if abs(C[i] - sl) > cfg["max_sl_atr"] * atr or (C[i] - sl) * sig <= 0:
-                        continue  # bloc trop loin du prix : pas de trade
                 else:
                     sl = row["structL"] if sig == 1 else row["structS"]
-                if abs(C[i] - sl) > cfg["max_sl_atr"] * atr:
-                    sl = C[i] - sig * cfg["atr_stop"] * atr
-                if abs(C[i] - sl) < 0.5 * atr:
-                    sl = C[i] - sig * 0.5 * atr
+                sl = stop_level(C[i], sl, sig, row, cfg, skip_far=zone)
+                if sl is None:
+                    continue  # bloc trop loin du prix : pas de trade
                 risk = abs(C[i] - sl)
                 if risk > 0:
                     lng = sig == 1
@@ -991,6 +1016,7 @@ def fetch_kraken(tf):
     df.index = pd.to_datetime(df.pop("t").astype("int64"), unit="s", utc=True)
     df = df.astype(float)
     df[["Open", "High", "Low", "Close"]] += SPOT["shift"]
+    df.attrs["paxg"] = True
     return df
 
 
@@ -1023,8 +1049,11 @@ def spot_open_mask(idx):
 
 def prepare(df, tf):
     now = pd.Timestamp.now(tz="UTC")
+    paxg = df.attrs.get("paxg", False)
     df = df[(df.index + TIMEFRAMES[tf][3]) <= now]  # seulement les bougies clôturées
-    return df[spot_open_mask(df.index)]  # comme le graphique XAUUSD de ton broker
+    df = df[spot_open_mask(df.index)]  # comme le graphique XAUUSD de ton broker
+    df.attrs["paxg"] = paxg
+    return df
 
 
 
@@ -1113,7 +1142,7 @@ def market_context(df, x, t, tf, news, extra=""):
     atr_rank = (x["atr"].iloc[-200:] < atr).mean() * 100
     row = x.iloc[-1]
     lines += [
-        f"ATR({tf}) : {atr:.2f} $ (plus élevé que {atr_rank:.0f} % des 200 dernières bougies) · risque du trade = {risk / atr:.2f} ATR",
+        f"ATR({tf}) : {atr:.2f} $ (plus élevé que {atr_rank:.0f} % des 200 dernières bougies) · risque du trade = {risk / row['atrSL']:.2f} ATR du vrai XAUUSD (ATR réel estimé {row['atrSL']:.2f} $)",
         f"RSI : {row['rsi']:.1f} · ADX : {row['adx']:.1f} (DI+ {row['diP']:.1f} / DI- {row['diM']:.1f})",
         f"Écart du prix à l'EMA21 : {(e - row['emaF']) / atr:+.2f} ATR",
         f"Tendance {tf} : {trend_text(df['Close'])}",
@@ -1939,12 +1968,10 @@ def carnet_signal(df, x, cfg, book, trades):
     if sum(ck) < cfg.get("carnet_min_score", 4):
         return None, summary
     sl = w["lo"] - 0.3 * atr if d == 1 else w["hi"] + 0.3 * atr
-    min_risk = max(0.5 * atr, cfg.get("min_stop_usd", 1.0))
-    if abs(price - sl) < min_risk:
-        sl = price - d * min_risk
-    risk = abs(price - sl)
-    if risk > cfg["max_sl_atr"] * atr:
+    sl = stop_level(price, sl, d, x.iloc[-1], cfg, skip_far=True)
+    if sl is None:
         return None, summary
+    risk = abs(price - sl)
     p1f = cfg["tp1_percent"] / 100.0
     p2f = min(cfg["tp2_percent"], 100 - cfg["tp1_percent"]) / 100.0
     t = dict(dir=d, entry=price, stop=sl, sl0=sl, risk=risk,
@@ -2022,7 +2049,7 @@ def run_carnet(cfg, state):
     state["decisions"][tid] = dec
     if dec in SENT_DECISIONS or dec in FILTERED_DECISIONS:
         st["open"], st["checked"] = _trade_to_json(t), t["opened"].isoformat()
-BOT_VERSION = "2.5-niveaux-suivi"
+BOT_VERSION = "2.6-sl-larges"
 
 
 def run_once(cfg, state):
@@ -2036,10 +2063,9 @@ def run_once(cfg, state):
     elif state.get("version") != BOT_VERSION:
         send(
             "🆕 *Bot XAUUSD mis à jour*\n"
-            "• La note de Claude juge maintenant la qualité du trade : ✅ 9-10 à prendre · 🟡 8 presque valide · "
-            "🟠 7 risqué · 🚫 6 ou moins non validé\n"
-            "• Tu reçois aussi TP1, TP2, TP3 et SL des trades non validés, avec le résultat final\n"
-            "• Le bilan du vendredi donne le résultat de chaque niveau\n"
+            "• SL plus larges : calculés sur l'amplitude du vrai XAUUSD, et plus sur celle de PAXG (plus faible)\n"
+            "• SL minimum : 2,5 ATR en 5m et 2 ATR en 15m, pour toutes les méthodes\n"
+            "• TP1, TP2 et TP3 s'éloignent en proportion (1R / 2R / 3R) et la taille baisse : même risque en $\n"
         )
     state["version"] = BOT_VERSION
     sim_cfg = dict(cfg, daily_stop=False)  # le stop journalier est géré sur les trades réellement envoyés
@@ -2126,10 +2152,7 @@ def run_test(cfg, state=None):
             d = 1 if row["scoreL"] >= row["scoreS"] else -1
             e, atr = float(df["Close"].iloc[-1]), float(row["atr"])
             sl = float(row["structL"] if d == 1 else row["structS"])
-            if abs(e - sl) > cfg["max_sl_atr"] * atr or (sl - e) * d >= 0:
-                sl = e - d * cfg["atr_stop"] * atr
-            if abs(e - sl) < 0.5 * atr:
-                sl = e - d * 0.5 * atr
+            sl = stop_level(e, sl, d, row, cfg)
             risk = abs(e - sl)
             p3 = 1 - cfg["tp1_percent"] / 100 - min(cfg["tp2_percent"], 100 - cfg["tp1_percent"]) / 100
             t = dict(dir=d, entry=e, stop=sl, sl0=sl, risk=risk, tp1=e + d * cfg["tp1_r"] * risk,
