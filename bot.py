@@ -5,7 +5,7 @@ Bot d'alertes Confluence Pro — XAUUSD → Telegram, avec analyse de Claude ava
 2. Le bot prépare le contexte : graphique, plus haut/bas d'hier, range Asie, sommets/creux,
    chiffres ronds, tendances 15m/1h, volatilité, session, annonces économiques USD.
 3. Claude (API Anthropic) analyse le tout selon les principes des grands traders
-   et répond PRENDRE ou ÉVITER, avec une note de confiance et ses raisons.
+   et lui donne une note de qualité sur 10 (9-10 à prendre, 8 presque valide, 7 risqué).
 4. Seuls les trades validés t'arrivent sur Telegram (graphique + analyse), puis le suivi
    TP1 / TP2 / TP3 / SL, et le bilan de la semaine le vendredi soir.
 
@@ -751,10 +751,23 @@ def position_size(t, cfg):
                 min_lot=cfg.get("min_lot", 0.01), min_loss=cfg.get("min_lot", 0.01) * oz_per_lot * t["risk"])
 
 
+TIER_LABEL = {"PRENDRE": "✅ *À PRENDRE*", "PRESQUE": "🟡 *PRESQUE VALIDE*", "RISQUE_IA": "🟠 *RISQUÉ*",
+              "EVITER": "🚫 *NON VALIDÉ*"}
+
+
+def tier_of(note, cfg):
+    """Note de Claude (qualité du trade /10) → niveau : 9-10 à prendre, 8 presque valide, 7 risqué, sinon non validé."""
+    if note >= cfg.get("ai_take_min", 9):
+        return "PRENDRE"
+    if note >= cfg.get("ai_almost_min", 8):
+        return "PRESQUE"
+    return "RISQUE_IA" if note >= cfg.get("ai_risky_min", 7) else "EVITER"
+
+
 def stars_of(t, verdict=None):
-    """Note du setup sur 5 étoiles : confiance de Claude /10 → /5 (par pas de 0,5), sinon score de la méthode."""
+    """Note du setup sur 5 étoiles : note de Claude /10 → /5 (par pas de 0,5), sinon score de la méthode."""
     if verdict:
-        v = round(verdict.get("confiance", 0)) / 2
+        v = round(verdict.get("note", 0)) / 2
     else:
         v = float(t.get("score", 0))
     return max(0.5, min(5.0, round(v * 2) / 2))
@@ -1411,7 +1424,7 @@ def chart_png(df, x, t, tf, cfg):
 
 # ───────────────────────────── analyse par Claude ─────────────────────────────
 SYSTEM_PROMPT = """Tu es un trader professionnel spécialisé dans l'or (XAUUSD) en intraday et un gestionnaire de risque exigeant.
-Un système automatique (indicateur « Confluence Pro ») propose un trade. Ton rôle : décider si ce trade mérite d'être pris, en t'appuyant sur les principes des grands classiques du trading :
+Un système automatique (indicateur « Confluence Pro ») propose un trade. Ton rôle : noter ce trade pour décider s'il mérite d'être pris, en t'appuyant sur les principes des grands classiques du trading :
 - Tendance et unités de temps multiples (Elder, Triple Screen ; Murphy) : un signal contre la tendance supérieure est plus faible.
 - Contexte et action des prix (Al Brooks) : tendance claire ou range ? qualité de la bougie signal ? marché trop étendu loin de sa moyenne ?
 - Supports et résistances : un achat juste sous une résistance (plus haut d'hier, sommet récent, chiffre rond, haut du range Asie) ou une vente juste au-dessus d'un support laisse peu de place ; il faut idéalement au moins 1R de champ libre jusqu'au premier obstacle.
@@ -1427,9 +1440,15 @@ Le signal vient d'une de ces quatre méthodes (indiquée dans le message) ; juge
 - Carnet d'ordre : vérifie que le mur est proche, que le prix le respecte (absorption) et que le delta confirme ; rappelle-toi que les murs peuvent être retirés (spoofing) et que le carnet de PAXG (or tokenisé sur Kraken) est moins profond que le vrai marché de l'or : la structure du graphique doit aller dans le même sens.
 Tu reçois le graphique, les niveaux clés avec leur distance en R, les indicateurs, les annonces, les titres de presse récents sur l'or, le résultat de la « Time Machine » (simulation Monte Carlo des prochaines heures et historique des signaux passés) et les 40 dernières bougies.
 Les titres de presse sont des pistes, pas des faits : ne t'appuie pas sur un titre seul. La Time Machine est une simulation, pas une prédiction : utilise-la comme un contrôle de réalité (si le SL sort plus souvent que le TP1, sois plus exigeant).
-Sois sélectif mais juste : rejette les trades médiocres, accepte les bons. Ne modifie pas l'entrée, le SL ni les TP.
+Donne une NOTE de 1 à 10 à la QUALITÉ DU TRADE proposé (pas à ta certitude) : un mauvais trade dont tu es sûr qu'il est mauvais a une note basse.
+- 10 : configuration exceptionnelle, tout est aligné (tendance, niveau, déclencheur, volume, session), champ libre d'au moins 2R, aucune objection.
+- 9 : très bon trade, à prendre ; au plus une réserve mineure.
+- 8 : presque valide ; bon trade, mais il manque une confirmation nette.
+- 7 : risqué ; idée défendable, mais un vrai défaut (obstacle proche, contre-tendance, range, volume absent…).
+- 5-6 : médiocre. 1-4 : mauvais.
+Les notes 9 et 10 sont marquées « à prendre » et engagent de l'argent réel : elles doivent rester rares et se mériter. Ne gonfle jamais une note ; dans le doute, mets la plus basse. Ne modifie pas l'entrée, le SL ni les TP.
 Réponds UNIQUEMENT avec un objet JSON valide, en français, sans texte autour :
-{"decision": "PRENDRE" ou "EVITER", "confiance": entier de 1 à 10, "resume": "une phrase courte (20 mots max)", "raisons": ["raison 1", "raison 2", "raison 3"], "vigilance": "le principal point à surveiller, en quelques mots"}"""
+{"note": entier de 1 à 10, "resume": "une phrase courte (20 mots max)", "raisons": ["raison 1", "raison 2", "raison 3"], "vigilance": "le principal point à surveiller, en quelques mots"}"""
 
 
 def ask_claude(png, context, t, tf, cfg):
@@ -1491,8 +1510,12 @@ f"Entrée {px(t['entry'])} · SL {px(t['sl0'])} (risque {t['risk']:.2f} $ = 1R) 
                             f"{text[:200] or 'texte vide'}")
                 continue
             verdict = json.loads(text[i: j + 1])
-            verdict["decision"] = str(verdict.get("decision", "")).upper()
-            verdict["confiance"] = int(verdict.get("confiance", 0) or 0)
+            note = int(round(float(verdict.get("note") or 0)))
+            if not 1 <= note <= 10:
+                last_err = f"API Claude : note absente ou invalide ({verdict.get('note')})"
+                continue
+            verdict["note"] = note
+            verdict["decision"] = tier_of(note, cfg)  # la décision vient toujours de la note
             return verdict, None
         except urllib.error.HTTPError as e:
             last_err = f"API Claude : erreur {e.code} {e.read().decode(errors='ignore')[:300]}"
@@ -1505,8 +1528,7 @@ f"Entrée {px(t['entry'])} · SL {px(t['sl0'])} (risque {t['risk']:.2f} $ = 1R) 
 
 
 def format_verdict(v):
-    ok = v["decision"] == "PRENDRE"
-    return (f"🧠 Claude : {'✅ PRENDRE' if ok else '🚫 ÉVITER'} · {v['confiance']}/10\n"
+    return (f"🧠 Claude : {TIER_LABEL[v['decision']]} · {v['note']}/10\n"
             f"{v.get('resume', '')}")
 
 
@@ -1599,15 +1621,14 @@ def review_signal(df, x, t, tf, cfg, source, state, events=()):
             return "SANS_IA"
         return "ERREUR_IA"
 
-    approved = verdict["decision"] == "PRENDRE" and verdict["confiance"] >= cfg.get("ai_min_confidence", 6)
-    print(f"{tf} : Claude → {verdict['decision']} {verdict['confiance']}/10 · {verdict.get('resume', '')}")
-    if approved:
-        send_photo(png, f"{sig_name(t, tf)} · confiance {verdict['confiance']}/10")
-        send(format_signal(t, tf, cfg, verdict))
-        return "PRENDRE"
-    if cfg.get("send_rejected", False):
-        send(format_signal(t, tf, cfg, verdict, status=f"🚫 *NON VALIDÉ* par Claude ({verdict['confiance']}/10)"))
-    return "EVITER"
+    dec, note = verdict["decision"], verdict["note"]
+    state.setdefault("notes", {})[tid_of(tf, method_of(t), t["opened"])] = note
+    print(f"{tf} : Claude → {dec} {note}/10 · {verdict.get('resume', '')}")
+    if dec == "PRENDRE":
+        send_photo(png, f"{sig_name(t, tf)} · note {note}/10")
+    if dec != "EVITER" or cfg.get("send_rejected", False):
+        send(format_signal(t, tf, cfg, verdict, status=f"{TIER_LABEL[dec]} · Claude {note}/10"))
+    return dec
 
 
 # ───────────────────────────── bilan de la semaine ─────────────────────────────
@@ -1659,8 +1680,9 @@ def weekly_report(state, cfg, week):
         why = {}
         for j in rejected:
             why[j.get("dec", "?")] = why.get(j.get("dec", "?"), 0) + 1
-        names = {"EVITER": "Claude", "NEWS": "annonces", "RISQUE": "contrôle du risque", "TM": "Time Machine"}
-        detail = ", ".join(f"{names.get(k, k)} {v}" for k, v in why.items())
+        names = {"PRESQUE": "presque valides 8/10", "RISQUE_IA": "risqués 7/10", "EVITER": "non validés par Claude", "NEWS": "annonces", "RISQUE": "contrôle du risque", "TM": "Time Machine"}
+        detail = ", ".join(f"{names.get(k, k)} {v} ({sum(j['r'] for j in rejected if j.get('dec') == k):+.2f}R)"
+                           for k, v in why.items())
         lines.append(f"\n🚫 Signaux écartés ({detail}) : {len(rejected)} → auraient fait *{rr:+.2f}R*\n{verdict}")
     return "\n".join(lines)
 
@@ -1695,13 +1717,39 @@ def save_state(state):
     state["journal"] = [j for j in state["journal"] if j["t"] >= cutoff]
     keep = sorted(state["decisions"])[-500:]
     state["decisions"] = {k: state["decisions"][k] for k in keep}
+    state["notes"] = {k: v for k, v in state.get("notes", {}).items() if k in state["decisions"]}
     state["calage_trades"] = {k: v for k, v in state.get("calage_trades", {}).items() if k in state["decisions"]}
     with open(STATE_FILE, "w") as f:
         json.dump(state, f, indent=1)
 
 
 SENT_DECISIONS = ("PRENDRE", "SANS_IA")
-FILTERED_DECISIONS = ("EVITER", "NEWS", "RISQUE", "TM")
+FILTERED_DECISIONS = ("PRESQUE", "RISQUE_IA", "EVITER", "NEWS", "RISQUE", "TM")
+ACTION_DECISIONS = SENT_DECISIONS + ("PRESQUE", "RISQUE_IA")  # trades que tu peux avoir pris
+
+
+def followed(dec, cfg):
+    """Vrai si le trade a été reçu sur Telegram : on envoie alors aussi ses TP et son SL."""
+    return dec in ACTION_DECISIONS or (dec in FILTERED_DECISIONS and cfg.get("send_rejected", False))
+
+
+def followup(ev, tid, dec, tf, cfg, source, state):
+    """Message TP/SL avec le niveau du trade ; pour un trade non validé, c'est un suivi « pour info »."""
+    if dec not in ACTION_DECISIONS:
+        ev = dict(ev, new_stop=None)  # pas de consigne de SL sur un trade qu'on déconseille
+    msg = format_event(ev, tf, cfg, source)
+    if dec in ("PRENDRE", "SANS_IA"):
+        return msg
+    note = state.get("notes", {}).get(tid)
+    head = TIER_LABEL.get(dec, TIER_LABEL["EVITER"]) + (f" · Claude {note}/10" if note else "")
+    if dec in ("NEWS", "RISQUE", "TM"):
+        head += {"NEWS": " · annonce", "RISQUE": " · contrôle du risque", "TM": " · Time Machine"}[dec]
+    msg = f"{head} · suivi\n{msg}"
+    if ev["type"] == "exit":
+        rr = ev["trade"]["realized"]
+        msg += "\n" + ("👍 Ce trade était gagnant" if rr > 1e-4 else "👎 Ce trade était perdant" if rr < -1e-4
+                       else "➖ Ce trade finit à zéro")
+    return msg
 
 
 def journal_exit(state, cfg, e, tf, method, dec):
@@ -1749,12 +1797,13 @@ def process_events(df, x, tf, method, events, open_trade, cfg, source, state):
                     state["decisions"][tid] = review_signal(df, x, open_trade, tf, cfg, source, state, events)
             elif e["type"] == "exit":
                 dec = state["decisions"].get(tid)
-                if dec in SENT_DECISIONS:
-                    send(format_event(frozen_event(e, tid, state), tf, cfg, source))
+                if followed(dec, cfg):
+                    send(followup(frozen_event(e, tid, state), tid, dec, tf, cfg, source, state))
                 journal_exit(state, cfg, e, tf, method, dec)
             elif e["type"] in ("tp1", "tp2"):
-                if state["decisions"].get(tid) in SENT_DECISIONS:
-                    send(format_event(frozen_event(e, tid, state), tf, cfg, source))
+                dec = state["decisions"].get(tid)
+                if followed(dec, cfg):
+                    send(followup(frozen_event(e, tid, state), tid, dec, tf, cfg, source, state))
     if open_trade is not None:
         friday_warning(open_trade, tf, cfg, state)
     state["last"][key] = last_bar.isoformat()
@@ -1768,7 +1817,7 @@ def friday_warning(trade, tf, cfg, state):
     now_ny = pd.Timestamp.now(tz="UTC").tz_convert(NY)
     warn_at = hm(cfg.get("friday_close_warning_ny", "16:30"))
     warned = state.setdefault("warned", [])
-    if (state["decisions"].get(tid) in SENT_DECISIONS and now_ny.day_of_week == 4
+    if (state["decisions"].get(tid) in ACTION_DECISIONS and now_ny.day_of_week == 4
             and now_ny.hour * 60 + now_ny.minute >= warn_at and tid not in warned):
         side = "ACHAT" if trade["dir"] == 1 else "VENTE"
         send(f"⏰ *Fermeture du vendredi à 17:00 (New York)* : ton {side} XAUUSD {tf} · {METHOD_LABEL[method_of(trade)]} "
@@ -1938,8 +1987,8 @@ def run_carnet(cfg, state):
         for ts, row in df[df.index > since].iterrows():
             evs, closed = manage_bar(t, row["High"], row["Low"], ts, cfg)
             for e in evs:
-                if e["type"] in ("tp1", "tp2", "exit") and dec in SENT_DECISIONS:
-                    send(format_event(e, tf, cfg, source))
+                if e["type"] in ("tp1", "tp2", "exit") and followed(dec, cfg):
+                    send(followup(e, tid, dec, tf, cfg, source, state))
                 if e["type"] == "exit":
                     journal_exit(state, cfg, e, tf, "carnet", dec)
             st["checked"] = ts.isoformat()
@@ -1973,7 +2022,7 @@ def run_carnet(cfg, state):
     state["decisions"][tid] = dec
     if dec in SENT_DECISIONS or dec in FILTERED_DECISIONS:
         st["open"], st["checked"] = _trade_to_json(t), t["opened"].isoformat()
-BOT_VERSION = "2.4-calage-spot"
+BOT_VERSION = "2.5-niveaux-suivi"
 
 
 def run_once(cfg, state):
@@ -1987,10 +2036,10 @@ def run_once(cfg, state):
     elif state.get("version") != BOT_VERSION:
         send(
             "🆕 *Bot XAUUSD mis à jour*\n"
-            "• Les prix sont maintenant calés sur l'or au comptant (XAUUSD) au lieu du PAXG brut de Kraken : "
-            "ils collent à ton MT5, à quelques dollars près au plus\n"
-            + (f"• Écart corrigé en ce moment : {SPOT['shift']:+.2f} $\n" if SPOT["ok"] else "")
-            + "• Les trades envoyés avant ce message gardent les anciens prix\n"
+            "• La note de Claude juge maintenant la qualité du trade : ✅ 9-10 à prendre · 🟡 8 presque valide · "
+            "🟠 7 risqué · 🚫 6 ou moins non validé\n"
+            "• Tu reçois aussi TP1, TP2, TP3 et SL des trades non validés, avec le résultat final\n"
+            "• Le bilan du vendredi donne le résultat de chaque niveau\n"
         )
     state["version"] = BOT_VERSION
     sim_cfg = dict(cfg, daily_stop=False)  # le stop journalier est géré sur les trades réellement envoyés
@@ -2163,7 +2212,7 @@ def run_test(cfg, state=None):
             item(False, "Claude", err[:200])
         else:
             item(True, f"Claude ({cfg.get('ai_model', 'claude-sonnet-5-5')})",
-                 f"a analysé le faux signal : {verdict['decision']} {verdict['confiance']}/10")
+                 f"a analysé le faux signal : {verdict['decision']} {verdict['note']}/10")
 
     item(True, "Réglages", f"{', '.join(cfg['timeframes'])} · capital {cfg['account_size']:g} $ · risque {cfg['risk_percent']:g} % "
                            f"· Claude {'activé' if cfg.get('ai_review', True) else 'désactivé'} · version {BOT_VERSION}")

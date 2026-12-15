@@ -7,7 +7,7 @@
    - les niveaux clés : plus haut et plus bas d'hier, range de la session Asie, sommets et creux récents, chiffres ronds ;
    - les tendances 15m et 1h, la volatilité, la session en cours ;
    - les annonces économiques USD du jour.
-3. **Claude** analyse ce dossier selon les principes des grands traders (tendance, supports et résistances, liquidité, sessions, annonces, gestion du risque) et répond **PRENDRE** ou **ÉVITER**, avec une note de confiance et ses raisons.
+3. **Claude** analyse ce dossier selon les principes des grands traders (tendance, supports et résistances, liquidité, sessions, annonces, gestion du risque) et donne une note sur 10 : 9-10 à prendre, 8 presque valide, 7 risqué, 6 ou moins non validé.
 4. Seuls les trades **validés** arrivent sur Telegram : le graphique, puis le signal et l'analyse de Claude. Le bot suit ensuite ces trades et te signale chaque TP1, TP2, TP3 ou SL touché.
 5. Le **vendredi soir**, tu reçois le **bilan de la semaine** : R gagnés, R perdus et net. Le bilan dit aussi ce qu'auraient donné les signaux que Claude a écartés, pour vérifier qu'il a eu raison de les rejeter.
 
@@ -69,8 +69,8 @@ Tu dois maintenant avoir **3 secrets** : `TELEGRAM_TOKEN`, `TELEGRAM_CHAT_ID` et
 |---|---|
 | `"ai_review"` | `true` = Claude analyse chaque signal · `false` = tous les signaux sont envoyés sans analyse |
 | `"ai_model"` | `"claude-sonnet-5-5"` (analyse la plus fine) ou `"claude-haiku-5-5"` (beaucoup moins cher) |
-| `"ai_min_confidence"` | confiance minimale (sur 10) pour qu'un trade validé te soit envoyé. 6 par défaut ; 7 ou 8 = plus sélectif |
-| `"send_rejected"` | `true` = tu reçois aussi un court message pour les signaux rejetés, avec la raison |
+| `"ai_take_min"`, `"ai_almost_min"`, `"ai_risky_min"` | notes de Claude (qualité du trade sur 10) : 9-10 à prendre, 8 presque valide, 7 risqué, en dessous non validé |
+| `"send_rejected"` | `true` = tu reçois aussi les trades non validés et leur suivi TP1/TP2/TP3/SL |
 | `"if_ai_fails"` | `"send"` = si Claude ne répond pas, le signal t'est envoyé quand même, avec un avertissement · `"skip"` = rien n'est envoyé |
 | `"news_filter"` / `"news_block_minutes"` | bloque les signaux autour des annonces USD à fort impact (30 min par défaut) |
 | `"timeframes"` | `["5m", "15m"]` |
@@ -91,5 +91,5 @@ Tu dois maintenant avoir **3 secrets** : `TELEGRAM_TOKEN`, `TELEGRAM_CHAT_ID` et
 - **Le stop journalier (-3R)** ne compte que les trades qui t'ont réellement été envoyés.
 - **Retards possibles.** GitHub lance le bot toutes les 5 minutes au mieux, avec parfois 5 à 20 minutes de retard. Un signal déjà terminé au moment de l'analyse n'est pas envoyé.
 - **Prix.** Les prix viennent de Kraken PAXG/USD, ou de Binance XAUUSDT si Binance est accessible. Ils peuvent différer de quelques dollars de ton broker : fie-toi aux **distances en $**.
-- **Claude peut se tromper.** Regarde le bilan : si les signaux écartés auraient rapporté plus que les signaux validés plusieurs semaines de suite, baisse `"ai_min_confidence"` ou désactive l'analyse.
+- **Claude peut se tromper.** Regarde le bilan : si les signaux écartés auraient rapporté plus que les signaux validés plusieurs semaines de suite, baisse `"ai_take_min"` ou désactive l'analyse.
 - Ce n'est pas un conseil financier. Observe plusieurs semaines avant de trader en réel.
