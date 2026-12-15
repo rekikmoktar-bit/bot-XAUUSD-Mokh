@@ -801,6 +801,8 @@ def format_signal(t, tf, cfg, verdict=None, note="", status=""):
             lines.append(f"⚠️ {verdict['vigilance']}")
     if note:
         lines.append(note)
+    if SPOT["ok"] is False:
+        lines.append("⚠️ Prix PAXG non calés sur l'or au comptant : décalage possible avec ton MT5.")
     return "\n".join(lines)
 
 
@@ -894,6 +896,72 @@ def fetch_yahoo(tf):
     return df
 
 
+# ── calage sur l'or au comptant ──
+# PAXG (or tokenisé) cote plusieurs dollars à côté du XAUUSD des courtiers. À chaque passage, on mesure l'écart avec
+# une cotation XAU/USD au comptant et on l'ajoute à tous les prix Kraken : mêmes signaux, mais prix à l'échelle de MT5.
+SPOT_URL = "https://forex-data-feed.swissquote.com/public-quotes/bboquotes/instrument/XAU/USD"
+SPOT = {"shift": 0.0, "ok": None, "txt": ""}  # ok : None = pas encore mesuré
+
+
+def spot_bid():
+    """Prix BID de l'or au comptant (les bougies MT5 sont tracées sur le BID)."""
+    req = urllib.request.Request(SPOT_URL, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        rows = json.loads(resp.read().decode())
+    now = time.time()
+    bids = [float(p["bid"]) for q in rows if now - q["ts"] / 1000 < 120 for p in q["spreadProfilePrices"]]
+    if not bids:
+        raise RuntimeError("cotation au comptant trop ancienne")
+    return float(np.median(bids))
+
+
+def paxg_mid():
+    q = next(iter(kraken_public("Ticker", {"pair": "PAXGUSD"}).values()))
+    return (float(q["a"][0]) + float(q["b"][0])) / 2
+
+
+def update_spot_shift(state):
+    """Mesure l'écart comptant - PAXG ; garde la médiane des mesures des 30 dernières minutes (évite les à-coups).
+    Si la cotation manque, reprend le dernier écart connu (72 h max, pour couvrir le week-end)."""
+    now = time.time()
+    hist = [h for h in state.get("calage", []) if now - h[0] < 72 * 3600]
+    err = ""
+    try:
+        paxg = paxg_mid()
+        gap = spot_bid() - paxg
+        if abs(gap) > 0.03 * paxg:
+            raise RuntimeError(f"écart anormal ({gap:+.2f} $)")
+        hist.append([round(now), round(gap, 2)])
+    except Exception as e:  # noqa: BLE001
+        err = str(e)
+    hist = hist[-12:]
+    state["calage"] = hist
+    if not hist:
+        SPOT.update(shift=0.0, ok=False, txt="non calé sur l'or au comptant")
+        print(f"Calage : impossible ({err}), prix PAXG bruts")
+        return
+    recent = [g for t_, g in hist if now - t_ < 30 * 60] or [hist[-1][1]]
+    SPOT.update(shift=float(np.median(recent)), ok=True)
+    SPOT["txt"] = f"calé sur XAUUSD au comptant {SPOT['shift']:+.2f} $"
+    print(f"Calage : {SPOT['shift']:+.2f} $" + (f" (dernier écart connu : {err})" if err else f" · mesure {hist[-1][1]:+.2f} $"))
+
+
+PRICE_KEYS = ("entry", "stop", "sl0", "tp1", "tp2", "tp3")
+
+
+def frozen_event(ev, tid, state):
+    """Garde dans les messages TP/SL les mêmes prix que dans le signal envoyé, même si l'écart a un peu bougé depuis.
+    Un trade envoyé avant le calage reste à l'échelle PAXG de son message."""
+    t = ev.get("trade")
+    if not t:
+        return ev
+    d = state.get("calage_trades", {}).get(tid, 0.0) - SPOT["shift"]
+    ev = dict(ev, trade={k: (v + d if k in PRICE_KEYS else v) for k, v in t.items()})
+    if ev.get("new_stop"):
+        ev["new_stop"] = (ev["new_stop"][0] + d, *ev["new_stop"][1:])
+    return ev
+
+
 KRAKEN_INTERVAL = {"1m": 1, "5m": 5, "15m": 15, "30m": 30, "1h": 60}
 
 
@@ -908,7 +976,9 @@ def fetch_kraken(tf):
     df = pd.DataFrame(data["result"][key]).iloc[:, [0, 1, 2, 3, 4, 6]]
     df.columns = ["t", "Open", "High", "Low", "Close", "Volume"]
     df.index = pd.to_datetime(df.pop("t").astype("int64"), unit="s", utc=True)
-    return df.astype(float)
+    df = df.astype(float)
+    df[["Open", "High", "Low", "Close"]] += SPOT["shift"]
+    return df
 
 
 def fetch(tf, cfg):
@@ -922,7 +992,7 @@ def fetch(tf, cfg):
             if src == "binance":
                 return fetch_binance(tf), "Binance XAUUSDT (temps réel)"
             if src == "kraken":
-                return fetch_kraken(tf), "Kraken PAXG/USD (temps réel)"
+                return fetch_kraken(tf), "Kraken PAXG/USD (temps réel" + (f", {SPOT['txt']}" if SPOT["txt"] else "") + ")"
             return fetch_yahoo(tf), "Yahoo GC=F (retardé)"
         except Exception as e:  # noqa: BLE001
             print(f"{tf} : source {src} indisponible ({e})")
@@ -1625,6 +1695,7 @@ def save_state(state):
     state["journal"] = [j for j in state["journal"] if j["t"] >= cutoff]
     keep = sorted(state["decisions"])[-500:]
     state["decisions"] = {k: state["decisions"][k] for k in keep}
+    state["calage_trades"] = {k: v for k, v in state.get("calage_trades", {}).items() if k in state["decisions"]}
     with open(STATE_FILE, "w") as f:
         json.dump(state, f, indent=1)
 
@@ -1660,6 +1731,7 @@ def process_events(df, x, tf, method, events, open_trade, cfg, source, state):
         if method == "confluence" and open_trade is not None:  # premier passage : trade en cours signalé sans analyse
             tid = tid_of(tf, method, open_trade["opened"])
             state["decisions"][tid] = "SANS_IA"
+            state.setdefault("calage_trades", {})[tid] = SPOT["shift"]
             ev = dict(time=open_trade["opened"], type="entry", trade=open_trade)
             send("(trade déjà en cours au démarrage, non analysé)\n" + format_signal(open_trade, tf, cfg))
         # nouvelle méthode : on commence à surveiller à partir de maintenant, sans renvoyer le passé
@@ -1673,15 +1745,16 @@ def process_events(df, x, tf, method, events, open_trade, cfg, source, state):
                     state["decisions"][tid] = "TROP_TARD"
                     print(f"{tf} {label} : signal du {hhmm(e['time'])} déjà terminé, non envoyé")
                 else:
+                    state.setdefault("calage_trades", {})[tid] = SPOT["shift"]
                     state["decisions"][tid] = review_signal(df, x, open_trade, tf, cfg, source, state, events)
             elif e["type"] == "exit":
                 dec = state["decisions"].get(tid)
                 if dec in SENT_DECISIONS:
-                    send(format_event(e, tf, cfg, source))
+                    send(format_event(frozen_event(e, tid, state), tf, cfg, source))
                 journal_exit(state, cfg, e, tf, method, dec)
             elif e["type"] in ("tp1", "tp2"):
                 if state["decisions"].get(tid) in SENT_DECISIONS:
-                    send(format_event(e, tf, cfg, source))
+                    send(format_event(frozen_event(e, tid, state), tf, cfg, source))
     if open_trade is not None:
         friday_warning(open_trade, tf, cfg, state)
     state["last"][key] = last_bar.isoformat()
@@ -1718,15 +1791,15 @@ def kraken_public(endpoint, params):
 def book_snapshot():
     res = kraken_public("Depth", {"pair": "PAXGUSD", "count": 500})
     book = next(v for k, v in res.items() if k != "last")
-    bids = [(float(p), float(v)) for p, v, *_ in book["bids"]]
-    asks = [(float(p), float(v)) for p, v, *_ in book["asks"]]
+    bids = [(float(p) + SPOT["shift"], float(v)) for p, v, *_ in book["bids"]]
+    asks = [(float(p) + SPOT["shift"], float(v)) for p, v, *_ in book["asks"]]
     return bids, asks
 
 
 def recent_trades(minutes=20):
     res = kraken_public("Trades", {"pair": "PAXGUSD", "since": int(time.time() - minutes * 60)})
     rows = next(v for k, v in res.items() if k != "last")
-    return [(float(r[0]), float(r[1]), float(r[2]), r[3]) for r in rows]  # prix, volume, heure, b/s
+    return [(float(r[0]) + SPOT["shift"], float(r[1]), float(r[2]), r[3]) for r in rows]  # prix, volume, heure, b/s
 
 
 def read_book(cfg, atr):
@@ -1900,10 +1973,11 @@ def run_carnet(cfg, state):
     state["decisions"][tid] = dec
     if dec in SENT_DECISIONS or dec in FILTERED_DECISIONS:
         st["open"], st["checked"] = _trade_to_json(t), t["opened"].isoformat()
-BOT_VERSION = "2.3-prevision"
+BOT_VERSION = "2.4-calage-spot"
 
 
 def run_once(cfg, state):
+    update_spot_shift(state)
     if not state["last"]:
         ia = "avec analyse Claude avant chaque signal" if cfg.get("ai_review", True) else "sans analyse Claude"
         send(
@@ -1913,9 +1987,10 @@ def run_once(cfg, state):
     elif state.get("version") != BOT_VERSION:
         send(
             "🆕 *Bot XAUUSD mis à jour*\n"
-            "• Nouveau format des trades : PRÉVISION BUY/SELL, zone d'entrée, TP1 à TP4, SL et note du setup en ⭐️\n"
-            f"• Score minimum Confluence baissé à {cfg['min_score']}/5, confiance Claude minimum {cfg.get('ai_min_confidence', 6)}/10\n"
-            "• Explications raccourcies : une phrase de Claude + le point à surveiller\n"
+            "• Les prix sont maintenant calés sur l'or au comptant (XAUUSD) au lieu du PAXG brut de Kraken : "
+            "ils collent à ton MT5, à quelques dollars près au plus\n"
+            + (f"• Écart corrigé en ce moment : {SPOT['shift']:+.2f} $\n" if SPOT["ok"] else "")
+            + "• Les trades envoyés avant ce message gardent les anciens prix\n"
         )
     state["version"] = BOT_VERSION
     sim_cfg = dict(cfg, daily_stop=False)  # le stop journalier est géré sur les trades réellement envoyés
@@ -1964,6 +2039,8 @@ def run_test(cfg, state=None):
 
     send("🧪 *Test lancé* : je vérifie toutes les fonctionnalités, réponse complète dans un instant…")
     item(True, "Telegram", "le bot peut t'écrire et lire tes commandes")
+    update_spot_shift(state if state is not None else {})
+    item(True if SPOT["ok"] else None, "Calage des prix", SPOT["txt"])
 
     tf = cfg["timeframes"][-1]
     df = x = events = None
