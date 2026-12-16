@@ -1,9 +1,10 @@
 {
   "symbol_name": "XAUUSD",
-  "data_source": "kraken",
+  "data_source": "hyperliquid",
   "timeframes": [
     "5m",
-    "15m"
+    "15m",
+    "1h"
   ],
   "account_size": 2000,
   "risk_percent": 1.0,
@@ -62,6 +63,15 @@
     "00:00",
     "24:00"
   ],
+  "quiet_hours_paris": [
+    "00:00",
+    "08:00"
+  ],
+  "vote_required": true,
+  "trend_enabled": true,
+  "trend_sl_atr": 2.0,
+  "evening_analysis_paris": "21:30",
+  "morning_note": true,
   "max_trades_per_day": 20,
   "friday_last_entry_ny": "15:00",
   "friday_close_warning_ny": "16:30",

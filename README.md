@@ -1,4 +1,4 @@
-# Bot XAUUSD (5m · 15m) → Telegram, avec analyse de Claude avant chaque signal
+# Bot XAUUSD (5m · 15m · 1h) → Telegram, avec analyse de Claude avant chaque signal
 
 ## Comment ça marche
 1. L'indicateur **Confluence Pro** repère un trade possible (entrée, SL, TP1, TP2, TP3).
@@ -13,6 +13,32 @@
 
 Les signaux tombant à moins de 30 minutes d'une annonce USD à fort impact (CPI, NFP, FOMC…) sont bloqués automatiquement.
 
+## Nouveautés v3 (multi-stratégies)
+- **🗳️ Vote de 5 stratégies de fond** avant tout envoi : tendance D1 (EMA 50), momentum 60 jours, tendance H4, tendance H1 et régime de marché. Confluence, Order block et Carnet demandent les 5 ; Tendance H1 en demande 4 (D1, momentum, H4, régime) ; ICT demande D1 et H4. Un signal sans cet accord n'est pas envoyé, mais il est suivi en silence et compté dans le bilan du vendredi.
+- **📈 Méthode Tendance H1** : cassure de 20 bougies, repli sur l'EMA 20, cassure ou prise de liquidité du plus haut/bas de la veille, dans le sens du fond. SL = 2 ATR (1h).
+- **🌙 Silence de minuit à 8h (Paris)** : aucun nouveau trade. Le bot continue d'analyser, et les TP/SL d'un trade déjà envoyé arrivent sans sonnerie.
+- **Analyse du soir (vers 21h30, du dimanche au jeudi)** : D1, H4, H1, niveaux, positions des fonds (CFTC), annonces du lendemain, leçon du jour. Claude la relit avant chaque trade du lendemain. **☀️ Point du matin** à 8h.
+- **🏁 SL touché = trade terminé** : un seul message final, puis plus rien sur ce trade. Les prix du trade sont figés à l'envoi. SL = -1R, TP1 = +1R, TP2 = +2R, TP3 = +3R.
+- **Prix** : Hyperliquid GOLD calé sur l'or au comptant, plus proche de MT5 que PAXG (gardé en secours et pour le carnet).
+
+| Test XAUUSD 2021-2026, 8h-24h, frais 0,40 $ | Sans vote | Avec vote |
+|---|---|---|
+| Confluence 15m | -0,07R par trade | +0,05R |
+| Order block 15m | -0,03R | +0,09R |
+| Order block 5m | -0,09R | +0,04R |
+| Tendance H1 | | +0,16R (mais +0,03R en 2015-2020) |
+| Confluence 5m (coupée) | -0,08R | -0,01R |
+
+Les filtres ont été choisis sur 2021-2026 : attends-toi à moins bien en réel. La note de Claude ne peut pas être testée sur le passé.
+
+| Réglage | Rôle |
+|---|---|
+| `quiet_hours_paris` | heures sans nouveau trade |
+| `vote_required` | `false` : désactive le vote |
+| `trend_enabled`, `trend_sl_atr` | méthode Tendance H1 et taille de son SL |
+| `evening_analysis_paris`, `morning_note` | heure de l'analyse du soir, point du matin |
+| `confluence_timeframes`, `ob_timeframes`, `ict_timeframes` | unités de temps de chaque méthode |
+
 ## Nouveautés v2 (outils du pack « Day Trader skill », adaptés à l'or)
 - **⏳ Time Machine** : avant l'envoi, chaque signal est rejoué 10 000 fois sur les 8 heures suivantes, avec les bougies passées du même moment de la journée. Le message indique la probabilité que le TP1, le TP2 ou le TP3 soit touché avant le SL, et rappelle l'historique des signaux passés de même sens. C'est une simulation, pas une prédiction. Claude la reçoit aussi dans son analyse.
 - **🛡️ Contrôle du risque PASS / BLOCK** : un trade qui dépasse tes limites n'est jamais envoyé. La taille est arrondie au lot (0,01), et le trade est bloqué si même 0,01 lot ferait perdre plus que ton risque max, si le gain:risque moyen est trop faible, si le stop est trop serré pour le spread, ou s'il reste moins de 2 heures avant la fermeture du vendredi. La fenêtre horaire et le nombre de trades par jour existent aussi, mais sont désactivés par défaut.
@@ -24,6 +50,7 @@ Les signaux tombant à moins de 30 minutes d'une annonce USD à fort impact (CPI
 ## Commandes Telegram
 Écris-les à ton bot. Il répond dans les 5 minutes, à son prochain passage, et seulement à toi : les autres chats sont ignorés.
 - **/test** : vérifie toutes les fonctionnalités (Telegram, prix 5m et 15m, indicateur, Time Machine, contrôle du risque, calendrier, titres de presse, Claude) et répond 🟢, 🟡 ou 🔴 avec le détail. Il envoie aussi un **FAUX signal** sur les prix actuels, analysé par Claude, clairement marqué TEST : ne le trade pas.
+- **/plan** : refait l'analyse du soir maintenant.
 - **/bilan** : bilan de la semaine en cours.
 - **/aide** : liste des commandes.
 
