@@ -1,11 +1,10 @@
 {
  "last": {
-  "5m": "2026-12-16T21:20:00+00:00",
-  "15m": "2026-12-16T21:00:00+00:00",
-  "15m|ob": "2026-12-16T21:00:00+00:00",
-  "5m|ob": "2026-12-16T21:20:00+00:00",
-  "5m|ict": "2026-12-16T21:20:00+00:00",
-  "15m|ict": "2026-12-16T21:00:00+00:00"
+  "5m|ob": "2026-12-16T21:25:00+00:00",
+  "15m": "2026-12-16T21:15:00+00:00",
+  "15m|ob": "2026-12-16T21:15:00+00:00",
+  "15m|ict": "2026-12-16T21:15:00+00:00",
+  "1h|tendance": "2026-12-16T20:00:00+00:00"
  },
  "journal": [
   {
@@ -1142,7 +1141,7 @@
   "5m|ob|2026-12-15T16:35:00+00:00": "EVITER",
   "5m|ob|2026-12-16T19:00:00+00:00": "EVITER"
  },
- "version": "2.6-sl-larges",
+ "version": "3.0-multi-strategies",
  "warned": [],
  "tg_offset": 541853485,
  "carnet": {
@@ -1151,10 +1150,6 @@
   "last_signal": "2026-12-16T10:55:00+00:00"
  },
  "calage": [
-  [
-   1797453071,
-   18.74
-  ],
   [
    1797453341,
    18.75
@@ -1198,6 +1193,10 @@
   [
    1797456352,
    19.06
+  ],
+  [
+   1797456684,
+   19.16
   ]
  ],
  "calage_trades": {
@@ -1243,5 +1242,100 @@
   "15m|2026-12-16T11:00:00+00:00": 4,
   "5m|ob|2026-12-16T19:00:00+00:00": 6,
   "5m|2026-12-16T20:50:00+00:00": 3
- }
+ },
+ "calage_hl": [
+  [
+   1797456684,
+   -1.12
+  ]
+ ],
+ "suivis": {
+  "5m|2026-12-16T20:50:00+00:00": {
+   "tf": "5m",
+   "dec": "EVITER",
+   "checked": "2026-12-16T21:25:00+00:00",
+   "trade": {
+    "dir": 1,
+    "entry": 3653.985,
+    "stop": 3643.9579450158817,
+    "sl0": 3643.9579450158817,
+    "risk": 10.027054984118422,
+    "tp1": 3664.0120549841185,
+    "tp2": 3674.039109968237,
+    "tp3": 3684.0661649523554,
+    "hit1": false,
+    "hit2": false,
+    "remaining": 1.0,
+    "realized": 0.0,
+    "stop_r": -1.0,
+    "has_tp3": true,
+    "opened": "2026-12-16T20:50:00+00:00",
+    "method": "confluence",
+    "votes": null,
+    "score": 3,
+    "trigger": "Breakout",
+    "checks": [
+     false,
+     false,
+     true,
+     true,
+     true
+    ]
+   }
+  },
+  "15m|ob|2026-12-16T19:15:00+00:00": {
+   "tf": "15m",
+   "dec": "RISQUE",
+   "checked": "2026-12-16T21:25:00+00:00",
+   "trade": {
+    "dir": -1,
+    "entry": 3639.6400000000003,
+    "stop": 3661.039527552132,
+    "sl0": 3661.039527552132,
+    "risk": 21.39952755213153,
+    "tp1": 3618.240472447869,
+    "tp2": 3596.8409448957373,
+    "tp3": 3575.4414173436057,
+    "hit1": false,
+    "hit2": false,
+    "remaining": 1.0,
+    "realized": 0.0,
+    "stop_r": -1.0,
+    "has_tp3": true,
+    "opened": "2026-12-16T19:15:00+00:00",
+    "method": "ob",
+    "votes": null,
+    "score": 5,
+    "trigger": "Order block BOS",
+    "checks": [
+     true,
+     true,
+     true,
+     true,
+     true
+    ],
+    "detail": "Order block 3 639.52 \u2013 3 649.89 (bougie du 16/12 15:45), retour de 85 % de l'impulsion, FVG laiss\u00e9 par l'impulsion"
+   }
+  }
+ },
+ "cadre_ko": 0,
+ "plan": {
+  "biais": "vente",
+  "resume": "Les tendances D1, H4 et H1 sont baissi\u00e8res et le momentum 60 jours est n\u00e9gatif, avec un ADX 1h \u00e0 37 qui confirme une tendance forte. Le prix rebondit depuis le bas de s\u00e9ance (3 613.78) vers la zone de 3 676 \u00e0 3 704, o\u00f9 l'on peut chercher \u00e0 vendre dans le sens de la tendance.",
+  "achat": "Pas d'achat dans le sens de la tendance. Un achat n'est \u00e0 envisager que si une cl\u00f4ture H1 passe au-dessus de 3 704.18 (haut de s\u00e9ance et cl\u00f4ture de la veille) et tient au test suivant. L'objectif serait alors 3 725.38.",
+  "vente": "Vendre un rejet de la zone 3 676 \u00e0 3 704 (bougie H1 qui ne cl\u00f4ture pas au-dessus, stop au-dessus de 3 704.18). Ou vendre apr\u00e8s une cl\u00f4ture H1 sous 3 652.48, avec 3 613.78 puis 3 600 comme objectifs.",
+  "niveaux": [
+   "3 600 : chiffre rond sous le bas de s\u00e9ance, stops probables, cible de la baisse",
+   "3 613.78 : bas de la s\u00e9ance en cours, une cassure peut d\u00e9clencher des stops",
+   "3 652.48 : bas de la s\u00e9ance pr\u00e9c\u00e9dente et creux H1, premier seuil \u00e0 casser pour vendre",
+   "3 676.08 : creux H1 r\u00e9cent, devenu r\u00e9sistance probable",
+   "3 704.18 : haut de s\u00e9ance et zone de cl\u00f4ture de la veille (3 702.48), invalide le biais vendeur s'il est cl\u00f4tur\u00e9 au-dessus en H1"
+  ],
+  "eviter": "Ne pas trader dans les 15 minutes avant et apr\u00e8s le Philly Fed (14:30 Paris). Ne pas vendre au milieu de la zone 3 625 \u00e0 3 655, sans niveau clair. \u00c9viter la session asiatique, calme, et les entr\u00e9es apr\u00e8s l'objectif de 3 613.78 d\u00e9j\u00e0 atteint sans nouveau signal. Les positions nettes longues des fonds (+107 629, en hausse) laissent un risque de rebond brusque.",
+  "lecons": "L'\u00e9chantillon du jour est petit : Confluence Pro (5m et 15m) a gagn\u00e9 (5 trades sur 9 avec TP1 atteint, +3.66R), alors que l'Order block SMC a perdu (1 trade sur 4 avec TP1 atteint, -1.67R), mais sur 30 jours les strat\u00e9gies restent n\u00e9gatives (Confluence Pro 5m -7.69R), donc rien de fiable \u00e0 en conclure.",
+  "fait": "2026-12-16",
+  "votes": "Tendance D1 baissi\u00e8re \u00b7 momentum 60 jours n\u00e9gatif \u00b7 H4 baissi\u00e8re \u00b7 H1 baissi\u00e8re",
+  "quand": "16/12 22:31"
+ },
+ "plan_essais": 0
 }
