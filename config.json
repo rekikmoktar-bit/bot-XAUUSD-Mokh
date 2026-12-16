@@ -84,5 +84,9 @@
   "ict_mss_bars": 20,
   "ict_max_age": 30,
   "ict_confirm_bars": 3,
-  "ict_disp_atr": 2.0
+  "ict_disp_atr": 2.0,
+  "societe": true,
+  "societe_model": "claude-sonnet-5-5",
+  "societe_effort": "medium",
+  "societe_recherches_max": 5
 }
