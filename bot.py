@@ -2362,7 +2362,10 @@ def calendar_between(a, b):
         except Exception:  # noqa: BLE001
             continue
         if a <= nt < b:
-            out.append(f"- {nt.tz_convert(PARIS).strftime('%H:%M')} {'🔴' if n['impact'] == 'High' else '🟠'} {n.get('title', '?')}")
+            fc, pv = n.get("forecast"), n.get("previous")
+            det = ", ".join(x for x in (f"attendu {fc}" if fc else "", f"avant {pv}" if pv else "") if x)
+            out.append(f"- {nt.tz_convert(PARIS).strftime('%H:%M')} {'🔴' if n['impact'] == 'High' else '🟠'} {n.get('title', '?')}"
+                       + (f" ({det})" if det else ""))
     return out
 
 
@@ -2373,6 +2376,14 @@ def recent_results(state, since):
         g.setdefault((j["tf"], j.get("method") or "confluence", "envoyé" if j.get("dec") not in SILENT_DECISIONS else "silencieux"), []).append(j["r"])
     return [f"- {METHOD_LABEL.get(m, m)} {tf} ({k}) : {len(r)} trades, {sum(1 for v in r if v > 0)} avec TP1 atteint, {sum(r):+.2f}R"
             for (tf, m, k), r in sorted(g.items())]
+
+
+def candles_text(cadre):
+    """Bougies D1 et H4 récentes, pour les analyses du soir et du matin."""
+    fmt = lambda z: [f"{a.Open:.1f},{a.High:.1f},{a.Low:.1f},{a.Close:.1f}" for a in z.itertuples()]
+    h4 = resample_ohlc_off(cadre["h1"], "4h", "2h").iloc[-30:]
+    return (["", "30 dernières séances D1 (open,high,low,close) :"] + fmt(cadre["days"].iloc[-30:])
+            + ["", "30 dernières bougies H4 (open,high,low,close) :"] + fmt(h4))
 
 
 def evening_analysis(cadre, cfg, state, force=False):
@@ -2390,7 +2401,6 @@ def evening_analysis(cadre, cfg, state, force=False):
     tomorrow = p.normalize() + pd.Timedelta(days=1)
     cal = calendar_between(tomorrow.tz_convert("UTC"), (tomorrow + pd.Timedelta(days=1)).tz_convert("UTC"))
     ph, pl = swing_levels(h1, 120)
-    h4 = resample_ohlc_off(h1, "4h", "2h").iloc[-30:]
     ctx = [f"Prix actuel : {px(last)} · {p.strftime('%A %d/%m %H:%M')} (Paris)", txt,
            f"ATR journalier : {r['dATR']:.1f} $ · range du jour : {r['usedR']:.2f} ATR · ADX 1h : {r['adxH1']:.0f}",
            f"Séance en cours : haut {px(days['High'].iloc[-1])}, bas {px(days['Low'].iloc[-1])}",
@@ -2401,8 +2411,7 @@ def evening_analysis(cadre, cfg, state, force=False):
     ctx += ["", "Titres de presse :"] + (gold_headlines(24, 8) or ["- aucun"])
     ctx += ["", "Trades du bot clôturés ces dernières 24 h :"] + (recent_results(state, now - pd.Timedelta(hours=24)) or ["- aucun"])
     ctx += ["", "Trades du bot sur 30 jours :"] + (recent_results(state, now - pd.Timedelta(days=30)) or ["- aucun"])
-    ctx += ["", "30 dernières séances D1 (open,high,low,close) :"] + [f"{a.Open:.1f},{a.High:.1f},{a.Low:.1f},{a.Close:.1f}" for a in days.iloc[-30:].itertuples()]
-    ctx += ["", "30 dernières bougies H4 (open,high,low,close) :"] + [f"{a.Open:.1f},{a.High:.1f},{a.Low:.1f},{a.Close:.1f}" for a in h4.itertuples()]
+    ctx += candles_text(cadre)
     plan, err = call_claude(cfg, PLAN_PROMPT, [{"type": "text", "text": "\n".join(ctx)}], 2000, need="resume")
     tries = state.get("plan_essais", 0) + 1
     if plan is None:
@@ -2432,37 +2441,126 @@ def evening_analysis(cadre, cfg, state, force=False):
     send("\n".join(out))
 
 
-def morning_note(cadre, cfg, state):
-    """Premier passage après 8h : ce que la nuit a changé. Pas d'appel à Claude."""
-    p = pd.Timestamp.now(tz="UTC").tz_convert(PARIS)
+MORNING_PROMPT = """Tu es un analyste professionnel de l'or (XAUUSD). Il est 8h à Paris : tu écris le récapitulatif de la journée pour un trader intraday français qui veut tout comprendre en une minute. Appuie-toi uniquement sur les données fournies.
+Règles : n'invente aucun chiffre, aucune heure ni aucune nouvelle ; les titres de presse sont des pistes. Le sens à privilégier est déjà calculé par les stratégies : explique-le, ne le change pas. Dis ce que la nuit a changé par rapport à l'analyse du soir. Les plus hauts et plus bas de l'Asie et de la veille sont des zones où les ordres stop se regroupent : dis lesquels sont encore intacts et ce qu'indiquerait une cassure ou un rejet. Pour les annonces, rappelle qu'un chiffre US plus fort que prévu pèse en général sur l'or (dollar et taux plus hauts), et l'inverse ; un chômage plus haut que prévu soutient l'or. Les scénarios sont conditionnels : personne ne sait à l'avance ce que fera le marché.
+Phrases courtes, français simple. Réponds UNIQUEMENT avec un objet JSON valide :
+{"resume": "3 phrases maximum : situation, ce que la nuit a changé, ce qui peut faire bouger l'or aujourd'hui", "londres": "1 phrase : à quoi s'attendre le matin", "new_york": "1 phrase : à quoi s'attendre l'après-midi, avec l'annonce principale s'il y en a une", "achat": "condition précise pour un achat, avec prix", "vente": "condition précise pour une vente, avec prix", "eviter": "quand ne pas trader aujourd'hui"}"""
+
+
+def morning_levels(cadre, p):
+    """Niveaux du jour : Asie (0h-8h Paris), veille, semaine, et ce qui a déjà été dépassé cette nuit."""
+    h1, days = cadre["h1"], cadre["days"]
+    t0 = p.normalize().tz_convert("UTC")
+    t8 = (p.normalize() + pd.Timedelta(hours=8)).tz_convert("UTC")
+    night = h1[(h1.index >= t0) & (h1.index < t8)]
+    today = day_ord(pd.DatetimeIndex([pd.Timestamp.now(tz="UTC")]))[0]
+    done = days[days.index < today]
+    prev = done.iloc[-1]
+    monday = today - (today - 1) % 7  # ordinal 1 = lundi
+    week = days[days.index >= monday]
+    if len(week) and week.index[0] == today and len(week) == 1:
+        week, wname = done[(done.index >= monday - 7)], "Semaine passée"
+    else:
+        wname = "Semaine en cours"
+    return dict(last=float(h1["Close"].iloc[-1]), asia=(float(night["High"].max()), float(night["Low"].min())) if len(night) else None,
+                pdh=float(prev["High"]), pdl=float(prev["Low"]), pdc=float(prev["Close"]),
+                week=(float(week["High"].max()), float(week["Low"].min())), wname=wname)
+
+
+def morning_note(cadre, cfg, state, force=False):
+    """Récapitulatif du matin (1er passage après 8h) : sens du jour, Asie, niveaux, annonces, scénarios, trades en cours."""
+    now = pd.Timestamp.now(tz="UTC")
+    p = now.tz_convert(PARIS)
     day = p.date().isoformat()
     end = hm(cfg.get("quiet_hours_paris", ["00:00", "08:00"])[1])
-    if not cfg.get("morning_note", True) or p.day_of_week >= 5 or not end <= p.hour * 60 + p.minute < end + 120 or state.get("matin") == day:
+    if not force and (not cfg.get("morning_note", True) or p.day_of_week >= 5
+                      or not end <= p.hour * 60 + p.minute < end + 120 or state.get("matin") == day):
         return
-    state["matin"] = day
     r, txt = cadre_text(cadre)
-    h1 = cadre["h1"]
-    night = h1[h1.index >= p.normalize().tz_convert("UTC")]
-    b = bias_of(r)
-    out = ["☀️ *Point du matin XAUUSD*", "",
-           "Sens à privilégier : *" + {1: "🟢 ACHAT", -1: "🔴 VENTE", 0: "⚪ NEUTRE"}[b] + "*", txt]
-    if len(night):
-        out.append(f"Range de la nuit : {pxr(night['Low'].min())} - {pxr(night['High'].max())} · prix {pxr(night['Close'].iloc[-1])}")
-    nj = [j for j in state["journal"] if j.get("dec") == "NUIT" and pd.Timestamp(j["t"]) >= p.normalize().tz_convert("UTC")]
-    no = sum(1 for v in state.get("suivis", {}).values() if v["dec"] == "NUIT")
-    if nj or no:
-        out.append(f"Signaux de la nuit non envoyés : {len(nj)} terminés ({sum(j['r'] for j in nj):+.2f}R), {no} en cours")
-    cal = calendar_between(pd.Timestamp.now(tz="UTC"), (p.normalize() + pd.Timedelta(days=1)).tz_convert("UTC"))
+    lv = morning_levels(cadre, p)
+    last, b = lv["last"], bias_of(r)
+    midnight = p.normalize().tz_convert("UTC")
+    cal = calendar_between(midnight, (p.normalize() + pd.Timedelta(days=1)).tz_convert("UTC"))
+    cal_ok = bool(fetch_news())
+    heads = gold_headlines(14, 8)
+    sweep = []
+    if lv["asia"]:
+        hi, lo = lv["asia"]
+        if hi > lv["pdh"]:
+            sweep.append("plus haut de la veille dépassé cette nuit")
+        if lo < lv["pdl"]:
+            sweep.append("plus bas de la veille dépassé cette nuit")
+    side = {1: "ACHAT", -1: "VENTE", 0: "NEUTRE"}[b]
+    n_ok = [r["vD1"], r["vMom"], r["vH4"], r["vH1"]].count(b) if b else 0
+    open_ = [v for v in state.get("suivis", {}).values() if followed(v["dec"], cfg)]
+    nj = [j for j in state["journal"] if j.get("dec") == "NUIT" and pd.Timestamp(j["t"]) >= midnight]
+
+    ctx = [f"{p.strftime('%A %d/%m %H:%M')} (Paris) · prix {px(last)}", f"Sens à privilégier (stratégies) : {side}. {txt}",
+           f"ATR journalier {r['dATR']:.1f} $ · ADX 1h {r['adxH1']:.0f}",
+           (f"Asie (0h-8h Paris) : haut {px(lv['asia'][0])}, bas {px(lv['asia'][1])}" if lv["asia"] else "Asie : pas de données")
+           + (" · " + ", ".join(sweep) if sweep else " · haut et bas de la veille non dépassés cette nuit"),
+           f"Veille : haut {px(lv['pdh'])}, bas {px(lv['pdl'])}, clôture {px(lv['pdc'])}",
+           f"{lv['wname']} : haut {px(lv['week'][0])}, bas {px(lv['week'][1])}",
+           "", plan_for_prompt(state) or "Pas d'analyse du soir.", "", "Annonces USD du jour :"]
+    ctx += cal or ["- aucune annonce importante" if cal_ok else "- calendrier indisponible"]
+    ctx += ["", "Titres de presse de la nuit :"] + (heads or ["- aucun"]) + candles_text(cadre)
+    plan, err = call_claude(cfg, MORNING_PROMPT, [{"type": "text", "text": "\n".join(ctx)}], 2000, need="resume")
+    if plan is None:
+        print(f"Récapitulatif du matin : {err}")
+        state["matin_essais"] = state.get("matin_essais", 0) + 1
+        if state["matin_essais"] < 3 and not force:
+            return  # nouvel essai au passage suivant
+        plan = {"resume": "Analyse Claude indisponible ce matin : voici les données du jour."}
+    state["matin"], state["matin_essais"] = day, 0
+
+    jours = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"]
+    dist = lambda v: f"{v - last:+.0f} $"
+    hier = "de vendredi" if p.day_of_week in (0, 6) else "d'hier"
+    out = [f"☀️ *Récap du matin XAUUSD* — {jours[p.day_of_week]} {p.strftime('%d/%m')}", f"Prix : *{pxr(last)}* ({usd(last - lv['pdc'])} depuis la clôture {hier})", "",
+           f"🧭 *Sens du jour : {({1: '🟢 ACHAT', -1: '🔴 VENTE', 0: '⚪ NEUTRE'})[b]}*" + (f" ({n_ok} tendances sur 4)" if b else " (pas de majorité)"), txt,
+           "", f"🧠 {plan['resume']}", "", "🌏 *Asie (0h-8h)*"]
+    if lv["asia"]:
+        hi, lo = lv["asia"]
+        out += [f"• Asian High : {pxr(hi)} ({dist(hi)})", f"• Asian Low : {pxr(lo)} ({dist(lo)})", f"• Range : {hi - lo:.0f} $" + (f" · {', '.join(sweep)}" if sweep else "")]
+    else:
+        out.append("• pas de données cette nuit")
+    out += ["", "📍 *Niveaux du jour*", f"• Haut {hier} : {pxr(lv['pdh'])} ({dist(lv['pdh'])})", f"• Bas {hier} : {pxr(lv['pdl'])} ({dist(lv['pdl'])})",
+            f"• {lv['wname']} : {pxr(lv['week'][1])} - {pxr(lv['week'][0])}",
+            f"• Chiffres ronds : {np.floor(last / 50) * 50:.0f} et {np.floor(last / 50) * 50 + 50:.0f}",
+            f"• Amplitude habituelle d'une journée : environ {r['dATR']:.0f} $", "", "📅 *News du jour (USD, heure de Paris)*"]
     if cal:
-        out += ["", "📅 Annonces USD aujourd'hui :"] + [c[2:] for c in cal]
+        out += ["• " + c[2:] for c in cal]
+        out.append("_Chiffre US plus fort que prévu : l'or baisse en général. Plus faible : il monte. Chômage : l'inverse._")
+        if any("🔴" in c for c in cal):
+            out.append(f"⛔ Pas de trade dans les {cfg.get('news_block_minutes', 30)} min avant une annonce 🔴")
+    else:
+        out.append("• aucune annonce importante" if cal_ok else "• calendrier indisponible ce matin : vérifie-le avant de trader")
+    if plan.get("londres") or plan.get("new_york"):
+        out += ["", "🕐 *Déroulé possible*"] + [f"• {a} : {plan[k]}" for a, k in (("Londres (9h)", "londres"), ("New York (14h30)", "new_york")) if plan.get(k)]
+    if plan.get("achat") or plan.get("vente"):
+        out += ["", "🎯 *Scénarios*"] + [f"• {a} : {plan[k]}" for a, k in (("🟢 Achat si", "achat"), ("🔴 Vente si", "vente")) if plan.get(k)]
+    if plan.get("eviter"):
+        out += ["", f"⚠️ À éviter : {plan['eviter']}"]
+    if open_:
+        out += ["", "📂 *Trades en cours*"]
+        for v in open_[:6]:
+            t = v["trade"]
+            out.append(f"• {'ACHAT' if t['dir'] == 1 else 'VENTE'} {v['tf']} {METHOD_LABEL[method_of(t)]} : entrée {pxr(t['entry'])}, SL {pxr(t['stop'])}"
+                       + (", TP2 touché" if t["hit2"] else ", TP1 touché" if t["hit1"] else ""))
+    if nj:
+        out += ["", f"🌙 Signaux de la nuit non envoyés : {len(nj)} terminé{'s' if len(nj) > 1 else ''} ({sum(j['r'] for j in nj):+.2f}R)"]
+    out += ["", "Ce sont des scénarios, pas des signaux : attends le message PRÉVISION."]
     send("\n".join(out))
+    if plan.get("achat") and state.get("plan"):  # les trades du jour sont jugés avec l'analyse la plus récente
+        state["plan"].update(biais=side.lower(), resume=plan["resume"], achat=plan.get("achat"), vente=plan.get("vente"),
+                             eviter=plan.get("eviter"), votes=txt, quand=p.strftime("%d/%m %H:%M"))
 
 
 def plan_for_prompt(state):
     pl = state.get("plan")
     if not pl or pl.get("fait", "") < (pd.Timestamp.now(tz=PARIS) - pd.Timedelta(days=3)).date().isoformat():
         return ""
-    return "\n".join([f"Analyse du soir (préparée le {pl.get('quand')}) : biais {pl['biais']}. {pl.get('resume', '')}",
+    return "\n".join([f"Dernière analyse de fond (préparée le {pl.get('quand')}) : biais {pl['biais']}. {pl.get('resume', '')}",
                       f"- Achat si : {pl.get('achat', '-')}", f"- Vente si : {pl.get('vente', '-')}",
                       f"- Niveaux : {' ; '.join(pl.get('niveaux', [])[:5]) or '-'}", f"- À éviter : {pl.get('eviter', '-')}"])
 
@@ -2655,7 +2753,7 @@ def run_carnet(cfg, state, cadre=None):
     add_followed(state, tf, t, dec, t["opened"])
 
 
-BOT_VERSION = "3.1-majorite-news"
+BOT_VERSION = "3.2-recap-matin"
 
 
 def load_cadre(cfg):
@@ -2688,11 +2786,9 @@ def run_once(cfg, state):
             migrate_open_trades(cfg, state)
             state["last"] = {}  # nouvelle source de prix : on repart des bougies à venir, sans renvoyer le passé
         send(
-            "🆕 *Bot XAUUSD mis à jour (v3.1)*\n"
-            "• La majorité suffit : un trade part si au moins 3 stratégies de fond sur 5 sont d'accord\n"
-            "• Une stratégie seule suffit si Claude juge l'analyse très bonne (8/10 ou plus)\n"
-            "• Chaque message montre l'accord (5/5 🟢, 4/5 🟡, 3/5 🟠) et la note de Claude\n"
-            "• ⚡ NEWS TRADE : après une annonce USD forte, achat si elle pousse l'or à la hausse, vente si elle le fait baisser. À prendre avec prudence\n"
+            "🆕 *Bot XAUUSD mis à jour (v3.2)*\n"
+            "• ☀️ Récap complet chaque matin à 8h, du lundi au vendredi : sens du jour, Asian High / Low, niveaux, news, scénarios, trades en cours\n"
+            "• Commande /matin pour le recevoir quand tu veux\n"
         )
         print(official_figures() or "Chiffres officiels : non disponibles")
     state["version"] = BOT_VERSION
@@ -2937,6 +3033,7 @@ def run_test(cfg, state=None):
 # ───────────────────────────── commandes Telegram (/test, /aide) ─────────────────────────────
 HELP = ("🤖 *Commandes du bot XAUUSD*\n"
         "/test : vérifie toutes les fonctionnalités (prix, stratégies, Time Machine, risque, annonces, Claude)\n"
+        "/matin : récapitulatif du jour (sens, Asie, niveaux, news, scénarios)\n"
         "/plan : refait l'analyse du soir maintenant\n"
         "/bilan : bilan de la semaine en cours\n"
         "/aide : cette liste\n"
@@ -2971,6 +3068,8 @@ def check_commands(cfg, state):
             todo.append("test")
         elif cmd in ("/bilan", "bilan"):
             todo.append("bilan")
+        elif cmd in ("/matin", "matin"):
+            todo.append("matin")
         elif cmd in ("/plan", "plan"):
             todo.append("plan")
         elif cmd in ("/aide", "aide", "/help", "/start"):
@@ -2981,9 +3080,9 @@ def check_commands(cfg, state):
             run_test(cfg, state)
         elif c == "bilan":
             maybe_weekly_report(state, cfg, force=True)
-        elif c == "plan":
+        elif c in ("plan", "matin"):
             try:
-                evening_analysis(load_cadre(cfg)[1], cfg, state, force=True)
+                (evening_analysis if c == "plan" else morning_note)(load_cadre(cfg)[1], cfg, state, force=True)
             except Exception as e:  # noqa: BLE001
                 send(f"⚠️ Analyse impossible pour le moment ({str(e)[:150]}).")
         else:

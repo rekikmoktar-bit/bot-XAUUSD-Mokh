@@ -18,7 +18,7 @@ Les signaux tombant à moins de 30 minutes d'une annonce USD à fort impact (CPI
 - **⚡ News trade** : après une annonce USD à fort impact, le bot compare le chiffre publié à l'attendu (CPI, Core CPI, PPI, emploi, salaires, chômage : source officielle BLS) et regarde la 1re bougie 5m. Si elle fait au moins 1 ATR (15m) et que le chiffre ne dit pas le contraire, il propose un achat (hausse) ou une vente (baisse), marqué **NEWS TRADE**. Pour les autres annonces (FOMC, PCE, ventes au détail…), le chiffre n'est pas vérifié par le bot et le message le dit. Les 30 minutes avant une annonce restent bloquées.
 - **📈 Méthode Tendance H1** : cassure de 20 bougies, repli sur l'EMA 20, cassure ou prise de liquidité du plus haut/bas de la veille. SL = 2 ATR (1h).
 - **🌙 Silence de minuit à 8h (Paris)** : aucun nouveau trade. Le bot continue d'analyser, et les TP/SL d'un trade déjà envoyé arrivent sans sonnerie.
-- **Analyse du soir (vers 21h30, du dimanche au jeudi)** : D1, H4, H1, niveaux, positions des fonds (CFTC), annonces du lendemain, leçon du jour. Claude la relit avant chaque trade du lendemain. **☀️ Point du matin** à 8h.
+- **Analyse du soir (vers 21h30, du dimanche au jeudi)** : D1, H4, H1, niveaux, positions des fonds (CFTC), annonces du lendemain, leçon du jour. Claude la relit avant chaque trade du lendemain. **☀️ Récap du matin** à 8h du lundi au vendredi : sens du jour, Asian High / Low (0h-8h Paris), niveaux, news avec attendu et précédent, déroulé possible, scénarios, trades en cours.
 - **🏁 SL touché = trade terminé** : un seul message final, puis plus rien sur ce trade. Les prix du trade sont figés à l'envoi. SL = -1R, TP1 = +1R, TP2 = +2R, TP3 = +3R.
 - **Prix** : Hyperliquid GOLD calé sur l'or au comptant, plus proche de MT5 que PAXG (gardé en secours et pour le carnet).
 
@@ -55,6 +55,7 @@ La note de Claude ne peut pas être testée sur le passé : c'est elle qui doit 
 ## Commandes Telegram
 Écris-les à ton bot. Il répond dans les 5 minutes, à son prochain passage, et seulement à toi : les autres chats sont ignorés.
 - **/test** : vérifie toutes les fonctionnalités (Telegram, prix 5m et 15m, indicateur, Time Machine, contrôle du risque, calendrier, titres de presse, Claude) et répond 🟢, 🟡 ou 🔴 avec le détail. Il envoie aussi un **FAUX signal** sur les prix actuels, analysé par Claude, clairement marqué TEST : ne le trade pas.
+- **/matin** : récapitulatif du jour.
 - **/plan** : refait l'analyse du soir maintenant.
 - **/bilan** : bilan de la semaine en cours.
 - **/aide** : liste des commandes.
