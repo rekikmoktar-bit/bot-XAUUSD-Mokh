@@ -21,8 +21,8 @@ Le bot ne passe jamais d'ordre : il t'envoie des alertes, tu décides.
 
 Données : Hyperliquid GOLD (temps réel, calé sur l'or au comptant) → Kraken PAXG/USD → Yahoo GC=F (retardé).
 
-v3 — multi-stratégies : avant tout envoi, 5 stratégies de fond (D1, momentum 60 jours, H4, H1, régime) doivent être
-d'accord avec la méthode qui déclenche. Aucun trade envoyé entre minuit et 8h. Analyse du soir (21h30) relue avant
+v3 — multi-stratégies : 5 stratégies de fond (D1, momentum 60 jours, H4, H1, régime) votent sur chaque signal. Il part avec
+la majorité (3/5), ou seul si Claude lui donne au moins 8/10. News trades signalés après les annonces USD fortes. Aucun trade envoyé entre minuit et 8h. Analyse du soir (21h30) relue avant
 chaque trade du lendemain. Chaque trade envoyé est suivi avec ses prix figés et s'arrête net au SL.
 
 Utilisation :
@@ -337,19 +337,27 @@ def votes_of(row, d):
     return [bool(row["vD1"] == d), bool(row["vMom"] == d), bool(row["vH4"] == d), bool(row["vH1"] == d), bool(row["vReg"] > 0)]
 
 
-def vote_passes(method, v):
-    """Accord exigé avant d'envoyer un trade. ICT prend des retournements courts : D1 et H4 suffisent.
-    Tendance H1 : le H1 n'est pas exigé (un repli peut le faire passer neutre). Les autres : les 5 stratégies."""
-    if method == "ict":
-        return v[0] and v[2]
-    if method == "tendance":
-        return v[0] and v[1] and v[2] and v[4]
-    return all(v)
+def vote_passes(v, cfg):
+    """La majorité suffit : au moins `vote_min` stratégies de fond sur 5 (3 par défaut)."""
+    return sum(v) >= cfg.get("vote_min", 3)
+
+
+# Résultat moyen par trade selon le nombre de stratégies d'accord (toutes méthodes, XAUUSD 2021-2026, frais compris)
+VOTE_STATS = {0: -0.08, 1: -0.12, 2: -0.10, 3: -0.09, 4: -0.06, 5: 0.08}
+VOTE_ICON = {5: "🟢 FORT", 4: "🟡 MOYEN", 3: "🟠 JUSTE"}
+
+
+def vote_line(v):
+    n = sum(v)
+    avg = f"{VOTE_STATS[n]:+.2f}R".replace(".", ",")
+    return (f"🗳️ Accord *{n}/5* {VOTE_ICON.get(n, '🔴 FAIBLE')} (au test : {avg} par trade)\n"
+            + " · ".join(("✅" if ok else "❌") + lab for ok, lab in zip(v, VOTE_LABELS)))
 
 
 def add_trend_signals(df, x, cfg, tf):
-    """Méthode « Tendance H1 » : quatre déclencheurs classiques, pris seulement dans le sens D1 + momentum + H4,
-    en régime favorable. SL à `trend_sl_atr` ATR (2), TP à 1R / 2R / 3R."""
+    """Méthode « Tendance H1 » : quatre déclencheurs classiques. Le vote des stratégies de fond décide ensuite si le
+    signal part. Si des déclencheurs existent dans les deux sens, le sens le mieux soutenu par le vote est gardé.
+    SL à `trend_sl_atr` ATR (2), TP à 1R / 2R / 3R."""
     n = len(df)
     sig, trig, zone = np.zeros(n, dtype=int), np.array([""] * n, dtype=object), np.array([""] * n, dtype=object)
     score, checks = np.zeros(n, dtype=int), np.empty(n, dtype=object)
@@ -365,15 +373,16 @@ def add_trend_signals(df, x, cfg, tf):
             ("Cassure du plus haut/bas de la veille", (C > pdh) & (C.shift(1) <= pdh), (C < pdl) & (C.shift(1) >= pdl)),
             ("Prise de liquidité de la veille", (L < pdl) & (C > pdl) & (C > O), (H > pdh) & (C < pdh) & (C < O)),
         ]
-        bias = np.where((x["vD1"] == x["vH4"]) & (x["vMom"] == x["vD1"]) & (x["vReg"] > 0), x["vD1"], 0)
-        hits = [np.where(b, 1, np.where(s_, -1, 0)) for _, b, s_ in T]
-        for i in np.flatnonzero(bias):
-            names = [T[q][0] for q in range(4) if hits[q][i] == bias[i]]
-            if names:
-                sig[i], trig[i] = int(bias[i]), names[0]
-                checks[i] = votes_of(x.iloc[i], int(bias[i]))
-                score[i] = sum(checks[i])
-                zone[i] = "Déclencheurs : " + ", ".join(names)
+        votes = {d: (x[["vD1", "vMom", "vH4", "vH1"]].to_numpy() == d).sum(axis=1) + (x["vReg"].to_numpy() > 0) for d in (1, -1)}
+        has = {1: np.logical_or.reduce([np.asarray(b) for _, b, _ in T]), -1: np.logical_or.reduce([np.asarray(q) for _, _, q in T])}
+        sc = {d: np.where(has[d], votes[d], -1) for d in (1, -1)}
+        for i in np.flatnonzero((has[1] | has[-1]) & (sc[1] != sc[-1])):
+            d = 1 if sc[1][i] > sc[-1][i] else -1
+            names = [nm for nm, b, q in T if (b if d == 1 else q).iloc[i]]
+            sig[i], trig[i] = d, names[0]
+            checks[i] = votes_of(x.iloc[i], d)
+            score[i] = sum(checks[i])
+            zone[i] = "Déclencheurs : " + ", ".join(names)
     k = cfg.get("trend_sl_atr", 2.0) * x["atrSL"]
     allow = cfg.get("direction", "both")
     x["tendanceL"], x["tendanceS"] = (sig == 1) & (allow in ("both", "long")), (sig == -1) & (allow in ("both", "short"))
@@ -862,13 +871,14 @@ def hhmm(ts):
 
 
 METHOD_LABEL = {"confluence": "Confluence Pro", "ob": "Order block (SMC)", "ict": "ICT (liquidité + FVG)", "carnet": "Carnet d'ordre",
-                "tendance": "Tendance H1"}
+                "tendance": "Tendance H1", "news": "⚡ News trade"}
 CHECK_LABELS = {
     "confluence": ["Tendance UT sup.", "EMA 50/200", "ADX", "RSI", "Volume"],
     "ob": ["Tendance UT sup.", "FVG dans l'impulsion", "Zone Fibo ≥ 50 %", "Volume de l'impulsion", "EMA 50/200"],
     "ict": ["Killzone", "Liquidité majeure (veille/Asie)", "Zone OTE ≥ 50 %", "Tendance UT sup.", "Déplacement fort"],
     "carnet": ["Mur stable", "Déséquilibre du carnet", "Delta acheteurs/vendeurs", "Mur tenu (absorption)", "Tendance UT sup."],
     "tendance": VOTE_LABELS,
+    "news": ["Réaction nette du prix", "Chiffre publié connu", "Chiffre et prix d'accord", "Tendance D1", "Tendance H4"],
 }
 METHOD_HELP = {
     "confluence": "indicateur Confluence Pro : tendance UT supérieure, EMA 50/200, ADX, RSI et volume, déclenché par un pullback, une cassure ou la cassure du range d'ouverture",
@@ -882,7 +892,9 @@ METHOD_HELP = {
               "(présent sur plusieurs lectures, pour écarter le spoofing), le carnet penche du même côté et le delta "
               "acheteurs-vendeurs des transactions récentes confirme ; SL derrière le mur",
     "tendance": "suivi de tendance en 1h : cassure de 20 bougies, repli sur l'EMA 20, cassure ou prise de liquidité du plus "
-                "haut/bas de la veille, seulement dans le sens de la tendance D1, du momentum 60 jours et de la tendance H4",
+                "haut/bas de la veille ; SL à 2 ATR",
+    "news": "News trade : une annonce USD à fort impact vient de sortir ; entrée dans le sens de la première bougie 5m si le "
+            "mouvement atteint 1 ATR (15m) et si le chiffre publié, quand il est connu, va dans le même sens ; SL à 2 ATR (15m)",
 }
 
 
@@ -977,7 +989,10 @@ def format_signal(t, tf, cfg, verdict=None, note="", status=""):
         + (f"{ps['lots']:.2f} lot_" if ps["lots"] >= ps["min_lot"] - 1e-9 else f"< {ps['min_lot']:.2f} lot_"),
     ]
     if t.get("votes"):
-        lines.append("🗳️ " + " · ".join(("✅" if ok else "❌") + lab for ok, lab in zip(t["votes"], VOTE_LABELS)))
+        lines.append(vote_line(t["votes"]) if method_of(t) != "news" else "🗳️ Stratégies de fond (pour info) : "
+                     + " · ".join(("✅" if ok else "❌") + lab for ok, lab in zip(t["votes"], VOTE_LABELS)))
+    if t.get("news"):
+        lines += [f"📰 {t['news']}", "⚡ *News trade : fais attention.* Spread plus large, SL pouvant être sauté, retournement rapide possible."]
     if verdict:
         lines.append(f"🧠 {verdict.get('resume', '')}")
         if verdict.get("vigilance"):
@@ -1333,6 +1348,8 @@ def market_context(df, x, t, tf, news, extra="", plan=""):
         lines.append(f"Range du jour : {row['usedR']:.2f} × l'ATR journalier ({row['dATR']:.1f} $) · ADX 1h : {row['adxH1']:.0f}")
     if plan:
         lines.append("\n" + plan)
+    if t.get("news") or NEWS_NOW:
+        lines.append("\nNEWS EN COURS : " + (NEWS_NOW.get("text") or t["news"]))
     lines.append("\nAnnonces économiques USD (heure de Paris) :")
     lines += news or ["- aucune annonce importante trouvée (ou calendrier indisponible)"]
     lines.append("\nTitres de presse récents sur l'or (Yahoo Finance, des pistes, pas des faits vérifiés) :")
@@ -1386,6 +1403,142 @@ def news_around(ts, before_h=2, after_h=8):
             if n["impact"] == "High" and (block is None or abs(delta_min) < abs(block[1])):
                 block = (n.get("title", "?"), delta_min)
     return out, block
+
+
+# Chiffres officiels du Bureau of Labor Statistics : titre du calendrier -> (série, calcul, effet sur l'or d'un chiffre au-dessus
+# des attentes). Un chiffre US plus fort (emploi, inflation) soutient le dollar et les taux : en général l'or baisse.
+BLS = {"CPI m/m": ("CUSR0000SA0", "pct", -1), "Core CPI m/m": ("CUSR0000SA0L1E", "pct", -1), "PPI m/m": ("WPSFD4", "pct", -1),
+       "Non-Farm Employment Change": ("CES0000000001", "diff", -1), "Average Hourly Earnings m/m": ("CES0500000003", "pct", -1),
+       "Unemployment Rate": ("LNS14000000", "level", 1)}
+NEWS_NOW = {}  # annonce à fort impact sortie il y a moins de `news_after_minutes`, mise à jour à chaque passage
+
+
+def _num(v):
+    import re
+    m = re.search(r"[-+]?\d+(?:\.\d+)?", str(v or "").replace(",", ""))
+    return float(m.group()) if m else None
+
+
+def bls_series(ids, y0, y1):
+    """Séries mensuelles officielles, la plus récente en premier : {série: [(année, "M11", valeur), ...]}."""
+    body = json.dumps({"seriesid": ids, "startyear": str(y0), "endyear": str(y1)}).encode()
+    req = urllib.request.Request("https://api.bls.gov/publicAPI/v1/timeseries/data/", data=body,
+                                 headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        res = json.loads(r.read().decode())["Results"]["series"]
+    ok = lambda q: q["period"] != "M13" and _num(q["value"]) is not None
+    return {q["seriesID"]: [(int(d["year"]), d["period"], float(d["value"])) for d in q["data"] if ok(d)] for q in res}
+
+
+def bls_value(d, how):
+    a, b = d[0][2], d[1][2]
+    return round((a / b - 1) * 100, 1) if how == "pct" else round(a - b) if how == "diff" else a
+
+
+def official_figures():
+    """Derniers chiffres officiels publiés, pour l'analyse du soir."""
+    try:
+        y = pd.Timestamp.now(tz="UTC").year
+        ser = bls_series([v[0] for v in BLS.values()], y - 1, y)
+        out = [f"{t} : {bls_value(ser[i], how):g} ({ser[i][0][1][1:]}/{ser[i][0][0]})" for t, (i, how, _) in BLS.items() if len(ser.get(i, [])) > 1]
+        return "Derniers chiffres officiels US (BLS) : " + " ; ".join(out) if out else ""
+    except Exception as e:  # noqa: BLE001
+        print(f"Chiffres BLS indisponibles ({e})")
+        return ""
+
+
+def published_figures(events, when):
+    """Chiffres publiés par le BLS pour ces annonces. Retourne [(titre, publié, attendu, effet sur l'or)] ; liste vide si
+    la série n'est pas encore à jour : on ne devine jamais un chiffre."""
+    want = [(n["title"], _num(n.get("forecast")), *BLS[n["title"]]) for n in events if n.get("title") in BLS]
+    want = [w for w in want if w[1] is not None]
+    if not want:
+        return []
+    ref = (when.tz_convert(NY).tz_localize(None).normalize().replace(day=1) - pd.Timedelta(days=1))  # mois précédent
+    out = []
+    try:
+        series = bls_series([w[2] for w in want], ref.year - 1, when.year)
+        for title, fc, sid, how, eff in want:
+            d = series.get(sid, [])
+            if len(d) < 2 or d[0][:2] != (ref.year, f"M{ref.month:02d}"):
+                continue
+            val = bls_value(d, how)
+            out.append((title, val, fc, 0 if abs(val - fc) < 1e-9 else eff * (1 if val > fc else -1)))
+    except Exception as e:  # noqa: BLE001
+        print(f"Chiffres BLS indisponibles ({e})")
+    return out
+
+
+def update_news(df5, cfg, state):
+    """Cherche la dernière annonce USD à fort impact déjà sortie et en déduit un sens pour l'or :
+    réaction du prix depuis l'annonce, confirmée ou contredite par le chiffre publié. Sens 0 = pas clair."""
+    NEWS_NOW.clear()
+    if df5 is None or not cfg.get("news_trades", True):
+        return
+    now = pd.Timestamp.now(tz="UTC")
+    rel = {}
+    for n in fetch_news():
+        if n.get("country") != "USD" or n.get("impact") != "High":
+            continue
+        try:
+            nt = pd.Timestamp(n["date"]).tz_convert("UTC")
+        except Exception:  # noqa: BLE001
+            continue
+        if pd.Timedelta(0) <= now - nt <= pd.Timedelta(minutes=cfg.get("news_after_minutes", 60)):
+            rel.setdefault(nt, []).append(n)
+    if not rel:
+        return
+    when = max(rel)
+    after, before = df5[df5.index >= when.floor("5min")], df5[df5.index < when.floor("5min")]
+    if not len(after) or len(before) < 60:
+        return
+    atr15 = float(rma(true_range(resample_ohlc(before.iloc[-600:], "15min")), 14).iloc[-1])
+    move = float(after["Close"].iloc[-1] - before["Close"].iloc[-1])
+    first = float(after["Close"].iloc[0] - before["Close"].iloc[-1])
+    cache = state.setdefault("news_chiffres", {})
+    key = when.isoformat()
+    figs = cache.get(key) or published_figures(rel[when], when)
+    if figs:
+        state["news_chiffres"] = {key: figs}
+    fig = int(np.sign(sum(f[3] for f in figs)))
+    react = int(np.sign(move)) if abs(move) >= 0.5 * atr15 else 0
+    d = 0 if fig and react and fig != react else (react or fig)
+    titles = " + ".join(dict.fromkeys(n.get("title", "?") for n in rel[when]))
+    num = lambda v: f"{v:g}".replace(".", ",")
+    ftxt = " ; ".join(f"{a} {num(b)} contre {num(c)} attendu" for a, b, c, _ in figs)
+    w = {1: "hausse", -1: "baisse", 0: "pas de sens clair"}
+    txt = (f"{titles} sorti à {when.tz_convert(PARIS).strftime('%H:%M')} : "
+           + (f"{ftxt} → favorable à la {w[fig]} de l'or" if fig else f"{ftxt} → chiffres mitigés" if figs else "chiffre non vérifié par le bot, regarde le calendrier économique avant d'entrer")
+           + f" ; prix {usd(move)} depuis l'annonce")
+    NEWS_NOW.update(when=when, dir=d, fig=fig, known=bool(figs), react=react, first=first, atr15=atr15, text=txt, n5=len(after))
+    print(f"News : {txt} · sens retenu : {w[d]}")
+
+
+def run_news(df5, x5, cfg, state, source):
+    """News trade : 1re bougie 5m clôturée après l'annonce, mouvement ≥ `news_min_atr` ATR (15m), chiffre non contraire.
+    Plus tard, le mouvement est souvent déjà fait : au test, entrer 15 minutes après perd de l'argent."""
+    nw = NEWS_NOW
+    if not nw or nw["n5"] > 2 or state.get("news_fait") == nw["when"].isoformat():
+        return
+    i = int(np.flatnonzero(df5.index >= nw["when"].floor("5min"))[0])
+    d = 1 if nw["first"] > 0 else -1
+    if abs(nw["first"]) < cfg.get("news_min_atr", 1.0) * nw["atr15"] or (nw["fig"] and nw["fig"] != d) or nw["dir"] == -d:
+        print("News : mouvement trop faible ou contredit par le chiffre, pas de news trade")
+        return
+    state["news_fait"] = nw["when"].isoformat()
+    row, price = x5.iloc[i], float(df5["Close"].iloc[i])
+    risk = cfg.get("news_sl_atr", 2.0) * nw["atr15"]
+    v = votes_of(row, d)
+    ck = [True, nw["known"], nw["fig"] == d, v[0], v[2]]
+    t = dict(dir=d, entry=price, stop=price - d * risk, sl0=price - d * risk, risk=risk, tp1=price + d * cfg["tp1_r"] * risk,
+             tp2=price + d * cfg["tp2_r"] * risk, tp3=price + d * cfg["tp3_r"] * risk, hit1=False, hit2=False, remaining=1.0,
+             realized=0.0, stop_r=-1.0, has_tp3=cfg["tp1_percent"] + cfg["tp2_percent"] < 100, opened=df5.index[i], method="news",
+             votes=v, score=sum(ck), checks=ck, trigger="Réaction à l'annonce", detail=nw["text"], news=nw["text"])
+    if i < len(df5) - 1 and manage_bar(dict(t), df5["High"].iloc[-1], df5["Low"].iloc[-1], df5.index[-1], cfg)[0]:
+        print("News : entrée déjà dépassée")
+        return
+    dec = review_signal(df5.iloc[:i + 1], x5.iloc[:i + 1], t, "5m", cfg, source, state, ())
+    add_followed(state, "5m", t, dec, t["opened"])
 
 
 _HEADLINES_CACHE = {"t": 0, "rows": []}
@@ -1474,7 +1627,7 @@ def time_machine(df, t, tf, cfg, events):
 
     past = [e["trade"] for e in events
             if e["type"] == "exit" and e["trade"]["dir"] == t["dir"] and e["trade"]["opened"] < t["opened"]
-            and vote_passes(method_of(e["trade"]), e["trade"].get("votes") or [True] * 5)]  # seulement les signaux du même type : validés par le vote
+            and vote_passes(e["trade"].get("votes") or [True] * 5, cfg)]  # seulement les signaux du même type : validés par le vote
 
     def stats(trades):
         if not trades:
@@ -1650,7 +1803,7 @@ Un système automatique (indicateur « Confluence Pro ») propose un trade. Ton 
 - Supports et résistances : un achat juste sous une résistance (plus haut d'hier, sommet récent, chiffre rond, haut du range Asie) ou une vente juste au-dessus d'un support laisse peu de place ; il faut idéalement au moins 1R de champ libre jusqu'au premier obstacle.
 - Liquidité : les plus hauts/plus bas évidents attirent souvent des mèches (chasse aux stops) ; un stop placé juste derrière un niveau évident est fragile.
 - Volatilité et sessions : l'or bouge surtout à Londres et New York ; la session Asie et la fin de New York donnent plus de faux signaux.
-- Annonces économiques : éviter d'entrer dans les 30 minutes avant ou après une annonce USD à fort impact (CPI, NFP, FOMC, PCE…).
+- Annonces économiques : éviter d'entrer dans les 30 minutes avant une annonce USD à fort impact (CPI, NFP, FOMC, PCE…). Juste après, un « news trade » est possible, seulement dans le sens du chiffre et de la réaction du prix.
 - Gestion du risque (Van Tharp, Mark Douglas) : penser en R et en probabilités, être sélectif, ne garder que les configurations au-dessus de la moyenne.
 
 Études de référence (à utiliser comme repères, pas comme certitudes) :
@@ -1660,13 +1813,14 @@ Un système automatique (indicateur « Confluence Pro ») propose un trade. Ton 
 - Barber, Lee, Liu & Odean : la majorité des day traders perdent de l'argent après frais ; la sélectivité est essentielle.
 
 Mesures faites sur XAUUSD de 2021 à 2026 avec les règles de ce bot (0,40 $ de frais, SL = 1R, TP 1R/2R/3R) :
-- Sans filtre de tendance, les signaux Confluence et Order block en 5m et 15m perdent en moyenne 0,05 à 0,11R par trade. Contre la tendance D1 + H4, Confluence perd environ 0,12 à 0,15R.
-- Quand les 5 stratégies de fond sont d'accord, Confluence 15m passe à environ +0,05R ; le 5m reste proche de zéro.
-- La méthode Tendance H1 gagne environ +0,16R par trade de 2021 à 2026, mais seulement +0,03R de 2015 à 2020 (données jamais utilisées pour la régler) : l'avantage est faible et dépend du marché. Sois donc exigeant.
+- Cinq stratégies de fond votent sur chaque trade (tendance D1, momentum 60 jours, tendance H4, tendance H1, régime). Résultat moyen par trade selon leur accord : 2/5 ou moins -0,10R ; 3/5 -0,09R ; 4/5 -0,06R ; 5/5 +0,08R. L'accord complet est la seule zone gagnante : sois nettement plus exigeant quand il manque des voix, surtout D1 ou H4.
+- La méthode Tendance H1 avec 5/5 gagne environ +0,19R par trade, et perd un peu à 3/5 (-0,05R).
+- News trades (annonces USD à fort impact) : suivre la 1re bougie 5m d'au moins 1 ATR donne environ +0,13R quand le chiffre publié va dans le même sens (76 cas, 2021-2023, échantillon trop petit pour être sûr), et -0,08R en général. Entrer 15 minutes après ou plus perd environ 0,15 à 0,2R : le mouvement est souvent déjà fait.
 
-Le trade a déjà passé le vote des stratégies de fond (tendance D1, momentum 60 jours, tendance H4, tendance H1, régime). Ne compte pas cet accord deux fois : juge surtout ce que le vote ne voit pas (qualité du déclencheur, place jusqu'au prochain obstacle, extension, annonces, cohérence avec l'analyse du soir).
+Le nombre de stratégies d'accord est indiqué dans le contexte. Un trade qui n'a pas la majorité (moins de 3/5) ne sera envoyé que si tu lui donnes au moins 8/10 : réserve cette note à une configuration vraiment nette. Pour un news trade, vérifie que le chiffre, la réaction du prix et les titres vont dans le même sens, et que le mouvement n'est pas déjà épuisé.
 
-Le signal vient d'une de ces cinq méthodes (indiquée dans le message) ; juge-le selon SA logique :
+Le signal vient d'une de ces six méthodes (indiquée dans le message) ; juge-le selon SA logique :
+- News trade : chiffre publié et réaction du prix dans le même sens ; méfie-toi d'une mèche, d'un chiffre mitigé ou non vérifié.
 - Tendance H1 : suivi de tendance ; vérifie que le prix n'est pas déjà trop étendu, que la cassure ou le repli est net et qu'il reste de la place jusqu'au prochain niveau majeur.
 - Confluence Pro : indicateurs de tendance et de momentum, déclenchés par un pullback, une cassure ou la cassure du range d'ouverture.
 - Order block (SMC) : vérifie que la cassure de structure (BOS/CHoCH) est nette, que l'impulsion a laissé un FVG, que le bloc est frais (1er retour), que le prix est en zone discount pour un achat (premium pour une vente) et qu'aucune liquidité évidente (égaux hauts/bas) ne reste à prendre juste derrière le SL.
@@ -1682,7 +1836,7 @@ Donne une NOTE de 1 à 10 à la QUALITÉ DU TRADE proposé (pas à ta certitude)
 - 5-6 : médiocre. 1-4 : mauvais.
 Les notes 9 et 10 sont marquées « à prendre » et engagent de l'argent réel : elles doivent rester rares et se mériter. Ne gonfle jamais une note ; dans le doute, mets la plus basse. Ne modifie pas l'entrée, le SL ni les TP.
 Réponds UNIQUEMENT avec un objet JSON valide, en français, sans texte autour :
-{"note": entier de 1 à 10, "resume": "une phrase courte (20 mots max)", "raisons": ["raison 1", "raison 2", "raison 3"], "vigilance": "le principal point à surveiller, en quelques mots"}"""
+{"note": entier de 1 à 10, "resume": "une phrase courte (20 mots max)", "raisons": ["raison 1", "raison 2", "raison 3"], "vigilance": "le principal point à surveiller, en quelques mots", "news_trade": true si une actualité en cours est le moteur principal du mouvement et va dans le sens du trade, sinon false}"""
 
 
 def ask_claude(png, context, t, tf, cfg):
@@ -1804,27 +1958,38 @@ def review_signal(df, x, t, tf, cfg, source, state, events=()):
         print(f"{tf} {METHOD_LABEL[method_of(t)]} : signal de nuit, suivi en silence")
         return "NUIT"
 
-    # vote des stratégies de fond : pas d'accord, pas de trade
+    # vote : la majorité suffit ; sinon le signal ne part que si Claude le juge très bon
     v = t.get("votes") or [False] * 5
-    if cfg.get("vote_required", True) and not vote_passes(method_of(t), v):
-        print(f"{tf} {METHOD_LABEL[method_of(t)]} : écarté par le vote ({sum(v)}/5 : "
-              + ", ".join(lab for ok, lab in zip(v, VOTE_LABELS) if not ok) + " contre)")
-        return "VOTE"
+    solo = method_of(t) != "news" and cfg.get("vote_required", True) and not vote_passes(v, cfg)
+    show = cfg.get("send_rejected", False) and not solo  # un signal refusé n'est montré que s'il avait la majorité
 
-    news, block = news_around(last)
-    if cfg.get("news_filter", True) and block and abs(block[1]) <= cfg.get("news_block_minutes", 30):
-        print(f"{tf} : signal bloqué par l'annonce « {block[0]} »")
-        if cfg.get("send_rejected", False):
-            send(format_signal(t, tf, cfg, status=f"🚫 *NON VALIDÉ* · annonce USD à fort impact « {block[0]} » toute proche"))
-        return "NEWS"
+    # annonces : bloqué juste avant ; juste après, seulement dans le sens de la news, et signalé « news trade »
+    news, _ = news_around(last)
+    _, block = news_around(pd.Timestamp.now(tz="UTC"))
+    if cfg.get("news_filter", True) and method_of(t) != "news":
+        wait = cfg.get("news_block_minutes", 30)
+        why = ""
+        if block and 0 <= block[1] <= wait:
+            why = f"annonce USD à fort impact « {block[0]} » dans {block[1]:.0f} min"
+        elif NEWS_NOW and NEWS_NOW["dir"] == t["dir"]:
+            t["news"] = NEWS_NOW["text"]
+        elif NEWS_NOW and NEWS_NOW["dir"] == -t["dir"]:
+            why = "contre le sens de la news : " + NEWS_NOW["text"]
+        elif block and -wait <= block[1] < 0:
+            why = f"annonce « {block[0]} » toute récente, sens pas clair"
+        if why:
+            print(f"{tf} : signal bloqué, {why}")
+            if show:
+                send(format_signal(t, tf, cfg, status=f"🚫 *NON VALIDÉ* · {why}"))
+            return "NEWS" if show else "VOTE"
 
     # Risk Manager : un trade qui dépasse tes limites n'est jamais envoyé
     passed, risk_txt = risk_check(t, tf, cfg, state, last, skip_size=True)
     if not passed:
         print(f"{tf} : signal bloqué par le contrôle du risque\n{risk_txt.replace('*', '')}")
-        if cfg.get("send_rejected", False):
+        if show:
             send(format_signal(t, tf, cfg, status=f"🚫 *NON VALIDÉ* · contrôle du risque : {risk_txt}"))
-        return "RISQUE"
+        return "RISQUE" if show else "VOTE"
 
     # Time Machine : rejoue le trade avant de le prendre
     tm_txt = ""
@@ -1836,10 +2001,10 @@ def review_signal(df, x, t, tf, cfg, source, state, events=()):
             min_tp1 = cfg.get("tm_min_tp1_percent", 0)
             if mc and min_tp1 and mc["tp1"] * 100 < min_tp1:
                 print(f"{tf} : signal écarté par la Time Machine (TP1 avant SL {mc['tp1'] * 100:.0f} % < {min_tp1} %)")
-                if cfg.get("send_rejected", False):
+                if show:
                     send(format_signal(t, tf, cfg, status=f"🚫 *NON VALIDÉ* · Time Machine : TP1 avant SL "
                                                           f"{mc['tp1'] * 100:.0f} % seulement"))
-                return "TM"
+                return "TM" if show else "VOTE"
         except Exception as e:  # noqa: BLE001
             print(f"{tf} : Time Machine impossible ({e})")
     base_msg = format_signal(t, tf, cfg)
@@ -1853,6 +2018,8 @@ def review_signal(df, x, t, tf, cfg, source, state, events=()):
     verdict, err = ask_claude(png, market_context(df, x, t, tf, news, tm_txt, plan_for_prompt(state)), t, tf, cfg)
     if verdict is None:
         print(f"{tf} : {err}")
+        if solo:
+            return "VOTE"  # sans la note de Claude, une stratégie seule ne suffit pas
         if cfg.get("if_ai_fails", "send") == "send" and size_ok(t, cfg):
             send_photo(png, f"Signal {sig_name(t, tf)}")
             send(format_signal(t, tf, cfg, note="⚠️ Analyse Claude indisponible : vérifie le graphique toi-même."))
@@ -1860,6 +2027,11 @@ def review_signal(df, x, t, tf, cfg, source, state, events=()):
         return "ERREUR_IA"
 
     dec, note = verdict["decision"], verdict["note"]
+    if solo and note < cfg.get("vote_solo_note", 8):
+        print(f"{tf} {METHOD_LABEL[method_of(t)]} : {sum(v)}/5 stratégies et note {note}/10, pas assez bon pour partir seul")
+        return "VOTE"
+    if verdict.get("news_trade") is True and not t.get("news"):
+        t["news"] = "Actualité en cours sur l'or, dans le sens du trade (d'après les titres de presse)"
     ps = position_size(t, cfg)
     if dec != "EVITER" and not size_ok(t, cfg):
         dec = "TAILLE"
@@ -1874,7 +2046,12 @@ def review_signal(df, x, t, tf, cfg, source, state, events=()):
         if same:
             extra += ("\n" if extra else "") + (f"ℹ️ Déjà {same} trade{'s' if same > 1 else ''} ouvert{'s' if same > 1 else ''} dans le même "
                                                "sens : si le marché se retourne, ils perdent ensemble.")
-        send(format_signal(t, tf, cfg, verdict, note=extra, status=f"{TIER_LABEL[dec]} · Claude {note}/10"))
+        head = f"{TIER_LABEL[dec]} · Claude {note}/10"
+        if t.get("news"):
+            head = "⚡ *NEWS TRADE* · " + head
+        if solo:
+            head += f"\n☝️ Signal isolé : seulement {sum(v)}/5 stratégies d'accord, envoyé pour la qualité de l'analyse"
+        send(format_signal(t, tf, cfg, verdict, note=extra, status=head))
     return dec
 
 
@@ -1928,9 +2105,14 @@ def weekly_report(state, cfg, week):
         for j in rejected:
             why[j.get("dec", "?")] = why.get(j.get("dec", "?"), 0) + 1
         names = {"PRESQUE": "presque valides 8/10", "RISQUE_IA": "risqués 7/10", "EVITER": "non validés par Claude", "NEWS": "annonces", "RISQUE": "contrôle du risque", "TM": "Time Machine",
-                 "VOTE": "stratégies pas d'accord, non envoyés", "NUIT": "nuit 0h-8h, non envoyés", "TAILLE": "trop gros pour le compte"}
+                 "VOTE": "accord trop faible, non envoyés", "NUIT": "nuit 0h-8h, non envoyés", "TAILLE": "trop gros pour le compte"}
         detail = ", ".join(f"{names.get(k, k)} {v} ({sum(j['r'] for j in rejected if j.get('dec') == k):+.2f}R)"
                            for k, v in why.items())
+        for nm, f in [(f"Accord {n}/5", lambda j, n=n: j.get("nv") == n) for n in (5, 4, 3)] + [
+                ("Signaux isolés (2/5 ou moins)", lambda j: j.get("nv") is not None and j["nv"] <= 2), ("⚡ News trades", lambda j: j.get("news"))]:
+            g = [j["r"] for j in allw if f(j)]
+            if g:
+                lines.append(f"🗳️ {nm} : {len(g)} trades, {sum(g):+.2f}R (moyenne {sum(g) / len(g):+.2f}R)")
         lines.append(f"\n🚫 Signaux écartés ({detail}) : {len(rejected)} → auraient fait *{rr:+.2f}R*\n{verdict}")
     return "\n".join(lines)
 
@@ -1992,7 +2174,7 @@ def followup(ev, tid, dec, tf, cfg, source, state):
     if dec in ("PRENDRE", "SANS_IA"):
         return msg
     note = state.get("notes", {}).get(tid)
-    head = TIER_LABEL.get(dec, TIER_LABEL["EVITER"]) + (f" · Claude {note}/10" if note else "")
+    head = TIER_LABEL.get(dec, TIER_LABEL["EVITER"]) + (f" · Claude {note}/10" if note else "") + (" · ⚡ news" if ev["trade"].get("news") else "")
     if dec in ("NEWS", "RISQUE", "TM"):
         head += {"NEWS": " · annonce", "RISQUE": " · contrôle du risque", "TM": " · Time Machine"}[dec]
     msg = f"{head} · suivi\n{msg}"
@@ -2009,7 +2191,8 @@ def journal_exit(state, cfg, e, tf, method, dec):
     if dec in SENT_DECISIONS or dec in FILTERED_DECISIONS:
         state["journal"].append(
             dict(t=e["time"].isoformat(), week=week_id(e["time"]), tf=tf, dir=tr["dir"], method=method,
-                 r=round(tr["realized"], 4), kind=e["kind"], ok=dec in SENT_DECISIONS, dec=dec)
+                 r=round(tr["realized"], 4), kind=e["kind"], ok=dec in SENT_DECISIONS, dec=dec,
+                 nv=sum(tr["votes"]) if tr.get("votes") else None, news=bool(tr.get("news")))
         )
     if dec in SENT_DECISIONS and cfg.get("daily_stop", True):
         day = ny_day(pd.DatetimeIndex([e["time"]]))[0]
@@ -2132,7 +2315,7 @@ def migrate_open_trades(cfg, state):
 
 # ───────────────────────────── analyse du soir et point du matin ─────────────────────────────
 PLAN_PROMPT = """Tu es un analyste professionnel de l'or (XAUUSD). Chaque soir, tu prépares le plan de la séance suivante pour un trader intraday français. Appuie-toi uniquement sur les données fournies (tendances D1/H4/H1, niveaux, positions des fonds publiées par la CFTC, calendrier économique, résultats récents du bot) et sur ces repères documentés : suivi de tendance (Moskowitz, Ooi & Pedersen 2012), ordres stop groupés autour des chiffres ronds et des niveaux évidents (Osler, Fed de New York), activité concentrée sur Londres et New York, élan plus fort les jours volatils (Gao et al. 2018).
-Règles : n'invente aucun chiffre ni aucune nouvelle ; les titres de presse sont des pistes. Si la tendance D1, le momentum et le H4 ne sont pas d'accord, le biais est « neutre ». Donne des conditions précises et vérifiables (clôture H1 au-dessus de tel prix, rejet de tel niveau). Pour « lecons », regarde les trades du jour : qu'est-ce qui distinguait les gagnants des perdants ? Si l'échantillon est trop petit, dis-le.
+Règles : n'invente aucun chiffre ni aucune nouvelle ; les titres de presse sont des pistes. Le biais suit la majorité : au moins 3 des 4 tendances (D1, momentum, H4, H1) du même côté, sinon « neutre » ; signale celle qui n'est pas d'accord. Donne des conditions précises et vérifiables (clôture H1 au-dessus de tel prix, rejet de tel niveau). Pour « lecons », regarde les trades du jour : qu'est-ce qui distinguait les gagnants des perdants ? Si l'échantillon est trop petit, dis-le.
 Réponds UNIQUEMENT avec un objet JSON valide, en français simple :
 {"biais": "achat" | "vente" | "neutre", "resume": "2 phrases maximum", "achat": "condition pour chercher un achat, avec prix", "vente": "condition pour chercher une vente, avec prix", "niveaux": ["prix : pourquoi", "... 5 maximum"], "eviter": "quand ne pas trader demain", "lecons": "1 phrase"}"""
 
@@ -2164,7 +2347,9 @@ def cadre_text(cadre):
 
 
 def bias_of(r):
-    return int(r["vD1"]) if r["vD1"] == r["vMom"] == r["vH4"] else 0
+    """Sens à privilégier : au moins 3 des 4 tendances (D1, momentum, H4, H1) du même côté."""
+    n = [r["vD1"], r["vMom"], r["vH4"], r["vH1"]]
+    return 1 if n.count(1) >= 3 else -1 if n.count(-1) >= 3 else 0
 
 
 def calendar_between(a, b):
@@ -2212,7 +2397,7 @@ def evening_analysis(cadre, cfg, state, force=False):
            f"Séance précédente : haut {px(days['High'].iloc[-2])}, bas {px(days['Low'].iloc[-2])}, clôture {px(days['Close'].iloc[-2])}",
            f"5 dernières séances : haut {px(wk['High'].max())}, bas {px(wk['Low'].min())}",
            "Sommets H1 récents : " + ", ".join(px(v) for v in ph.values[-6:]), "Creux H1 récents : " + ", ".join(px(v) for v in pl.values[-6:]),
-           cot_gold(), "", "Annonces USD de demain :"] + (cal or ["- aucune annonce importante (ou calendrier indisponible)"])
+           cot_gold(), official_figures(), "", "Annonces USD de demain :"] + (cal or ["- aucune annonce importante (ou calendrier indisponible)"])
     ctx += ["", "Titres de presse :"] + (gold_headlines(24, 8) or ["- aucun"])
     ctx += ["", "Trades du bot clôturés ces dernières 24 h :"] + (recent_results(state, now - pd.Timedelta(hours=24)) or ["- aucun"])
     ctx += ["", "Trades du bot sur 30 jours :"] + (recent_results(state, now - pd.Timedelta(days=30)) or ["- aucun"])
@@ -2470,7 +2655,7 @@ def run_carnet(cfg, state, cadre=None):
     add_followed(state, tf, t, dec, t["opened"])
 
 
-BOT_VERSION = "3.0-multi-strategies"
+BOT_VERSION = "3.1-majorite-news"
 
 
 def load_cadre(cfg):
@@ -2503,14 +2688,13 @@ def run_once(cfg, state):
             migrate_open_trades(cfg, state)
             state["last"] = {}  # nouvelle source de prix : on repart des bougies à venir, sans renvoyer le passé
         send(
-            "🆕 *Bot XAUUSD mis à jour (v3)*\n"
-            "• Un trade n'est envoyé que si 5 stratégies de fond sont d'accord (D1, momentum 60 jours, H4, H1, régime)\n"
-            "• Nouvelle méthode Tendance H1 ; Confluence et ICT seulement en 15m (perdantes en 5m)\n"
-            "• Aucun trade entre minuit et 8h\n"
-            "• SL touché = un seul message final, puis plus rien sur ce trade\n"
-            "• 🌙 Analyse du soir vers 21h30 et ☀️ point du matin à 8h\n"
-            "Tu recevras moins de trades qu'avant, c'est voulu."
+            "🆕 *Bot XAUUSD mis à jour (v3.1)*\n"
+            "• La majorité suffit : un trade part si au moins 3 stratégies de fond sur 5 sont d'accord\n"
+            "• Une stratégie seule suffit si Claude juge l'analyse très bonne (8/10 ou plus)\n"
+            "• Chaque message montre l'accord (5/5 🟢, 4/5 🟡, 3/5 🟠) et la note de Claude\n"
+            "• ⚡ NEWS TRADE : après une annonce USD forte, achat si elle pousse l'or à la hausse, vente si elle le fait baisser. À prendre avec prudence\n"
         )
+        print(official_figures() or "Chiffres officiels : non disponibles")
     state["version"] = BOT_VERSION
 
     cadre = h1 = None
@@ -2546,7 +2730,16 @@ def run_once(cfg, state):
     except Exception as e:  # noqa: BLE001
         print(f"Suivi des trades : erreur ({e})")
 
-    # 2) nouveaux signaux
+    # 2) annonce récente ? sens pour l'or, puis news trade éventuel
+    try:
+        update_news(data["5m"][0] if "5m" in data else None, cfg, state)
+        if NEWS_NOW and cadre is not None:
+            d5, src5 = data["5m"]
+            run_news(d5, compute(d5, cfg, HTF["5m"], cadre), cfg, state, src5)
+    except Exception as e:  # noqa: BLE001
+        print(f"News : erreur ({e})")
+
+    # 3) nouveaux signaux
     for tf in cfg["timeframes"]:
         if tf not in data or cadre is None:
             continue
@@ -2570,7 +2763,7 @@ def run_once(cfg, state):
         except Exception as e:  # noqa: BLE001
             print(f"Carnet d'ordre : erreur ({e})")
 
-    # 3) analyses du soir et du matin
+    # 4) analyses du soir et du matin
     if cadre is not None:
         for fn in (evening_analysis, morning_note):
             try:

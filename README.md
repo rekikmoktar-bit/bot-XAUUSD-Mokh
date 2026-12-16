@@ -14,26 +14,31 @@
 Les signaux tombant à moins de 30 minutes d'une annonce USD à fort impact (CPI, NFP, FOMC…) sont bloqués automatiquement.
 
 ## Nouveautés v3 (multi-stratégies)
-- **🗳️ Vote de 5 stratégies de fond** avant tout envoi : tendance D1 (EMA 50), momentum 60 jours, tendance H4, tendance H1 et régime de marché. Confluence, Order block et Carnet demandent les 5 ; Tendance H1 en demande 4 (D1, momentum, H4, régime) ; ICT demande D1 et H4. Un signal sans cet accord n'est pas envoyé, mais il est suivi en silence et compté dans le bilan du vendredi.
-- **📈 Méthode Tendance H1** : cassure de 20 bougies, repli sur l'EMA 20, cassure ou prise de liquidité du plus haut/bas de la veille, dans le sens du fond. SL = 2 ATR (1h).
+- **🗳️ Vote de 5 stratégies de fond** : tendance D1 (EMA 50), momentum 60 jours, tendance H4, tendance H1 et régime de marché. **La majorité suffit (3 sur 5)**, puis Claude donne sa note. Avec moins de 3, le signal part seulement si Claude lui donne au moins 8/10, et le message indique « Signal isolé ». Les autres sont suivis en silence et comptés dans le bilan du vendredi.
+- **⚡ News trade** : après une annonce USD à fort impact, le bot compare le chiffre publié à l'attendu (CPI, Core CPI, PPI, emploi, salaires, chômage : source officielle BLS) et regarde la 1re bougie 5m. Si elle fait au moins 1 ATR (15m) et que le chiffre ne dit pas le contraire, il propose un achat (hausse) ou une vente (baisse), marqué **NEWS TRADE**. Pour les autres annonces (FOMC, PCE, ventes au détail…), le chiffre n'est pas vérifié par le bot et le message le dit. Les 30 minutes avant une annonce restent bloquées.
+- **📈 Méthode Tendance H1** : cassure de 20 bougies, repli sur l'EMA 20, cassure ou prise de liquidité du plus haut/bas de la veille. SL = 2 ATR (1h).
 - **🌙 Silence de minuit à 8h (Paris)** : aucun nouveau trade. Le bot continue d'analyser, et les TP/SL d'un trade déjà envoyé arrivent sans sonnerie.
 - **Analyse du soir (vers 21h30, du dimanche au jeudi)** : D1, H4, H1, niveaux, positions des fonds (CFTC), annonces du lendemain, leçon du jour. Claude la relit avant chaque trade du lendemain. **☀️ Point du matin** à 8h.
 - **🏁 SL touché = trade terminé** : un seul message final, puis plus rien sur ce trade. Les prix du trade sont figés à l'envoi. SL = -1R, TP1 = +1R, TP2 = +2R, TP3 = +3R.
 - **Prix** : Hyperliquid GOLD calé sur l'or au comptant, plus proche de MT5 que PAXG (gardé en secours et pour le carnet).
 
-| Test XAUUSD 2021-2026, 8h-24h, frais 0,40 $ | Sans vote | Avec vote |
-|---|---|---|
-| Confluence 15m | -0,07R par trade | +0,05R |
-| Order block 15m | -0,03R | +0,09R |
-| Order block 5m | -0,09R | +0,04R |
-| Tendance H1 | | +0,16R (mais +0,03R en 2015-2020) |
-| Confluence 5m (coupée) | -0,08R | -0,01R |
+| Stratégies d'accord (XAUUSD 2021-2026, 8h-24h, frais 0,40 $) | Résultat moyen par trade |
+|---|---|
+| 5/5 | **+0,08R** |
+| 4/5 | -0,06R |
+| 3/5 | -0,09R |
+| 2/5 ou moins | environ -0,10R |
+| Tous les trades à la majorité (3/5 ou plus) | -0,03R |
 
-Les filtres ont été choisis sur 2021-2026 : attends-toi à moins bien en réel. La note de Claude ne peut pas être testée sur le passé.
+News trades (2021-2023) : +0,13R quand le chiffre confirme la 1re bougie (76 cas), -0,08R en général.
+La note de Claude ne peut pas être testée sur le passé : c'est elle qui doit faire le tri à 3/5 et 4/5.
 
 | Réglage | Rôle |
 |---|---|
 | `quiet_hours_paris` | heures sans nouveau trade |
+| `vote_min` | nombre de stratégies d'accord exigé (3 ; mets 5 pour l'accord complet) |
+| `vote_solo_note` | note Claude minimum pour un signal sans majorité (8) |
+| `news_trades`, `news_min_atr`, `news_sl_atr`, `news_after_minutes` | news trades : activer, mouvement minimum, SL, durée |
 | `vote_required` | `false` : désactive le vote |
 | `trend_enabled`, `trend_sl_atr` | méthode Tendance H1 et taille de son SL |
 | `evening_analysis_paris`, `morning_note` | heure de l'analyse du soir, point du matin |
