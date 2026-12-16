@@ -1,0 +1,11 @@
+name: sonde
+on:
+  push:
+    branches: [sonde-prix]
+jobs:
+  s:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 sonde.py
