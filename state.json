@@ -1,10 +1,10 @@
 {
  "last": {
-  "5m": "2026-12-16T11:30:00+00:00",
+  "5m": "2026-12-16T11:35:00+00:00",
   "15m": "2026-12-16T11:15:00+00:00",
   "15m|ob": "2026-12-16T11:15:00+00:00",
-  "5m|ob": "2026-12-16T11:30:00+00:00",
-  "5m|ict": "2026-12-16T11:30:00+00:00",
+  "5m|ob": "2026-12-16T11:35:00+00:00",
+  "5m|ict": "2026-12-16T11:35:00+00:00",
   "15m|ict": "2026-12-16T11:15:00+00:00"
  },
  "journal": [
@@ -984,6 +984,17 @@
    "kind": "trail",
    "ok": false,
    "dec": "EVITER"
+  },
+  {
+   "t": "2026-12-16T11:35:00+00:00",
+   "week": "2026-S51",
+   "tf": "5m",
+   "dir": -1,
+   "method": "carnet",
+   "r": -1.0,
+   "kind": "stop",
+   "ok": false,
+   "dec": "EVITER"
   }
  ],
  "last_report": "2026-S50",
@@ -1087,42 +1098,11 @@
  "warned": [],
  "tg_offset": 541853485,
  "carnet": {
-  "open": {
-   "dir": -1,
-   "entry": 3649.7799999999997,
-   "stop": 3660.261787449301,
-   "sl0": 3660.261787449301,
-   "risk": 10.481787449301464,
-   "tp1": 3639.2982125506983,
-   "tp2": 3628.816425101397,
-   "tp3": 3618.3346376520954,
-   "hit1": false,
-   "hit2": false,
-   "remaining": 1.0,
-   "realized": 0.0,
-   "stop_r": -1.0,
-   "has_tp3": true,
-   "opened": "2026-12-16T10:55:00+00:00",
-   "method": "carnet",
-   "score": 5,
-   "checks": [
-    true,
-    true,
-    true,
-    true,
-    true
-   ],
-   "trigger": "Mur vendeur \u00e0 3 652.25\u20133 652.90 (12.7\u00d7 la taille moyenne)",
-   "detail": "Carnet Kraken PAXG/USD (3 lectures) : d\u00e9s\u00e9quilibre -55 % (acheteurs 10.2 oz / vendeurs 32.6 oz \u00e0 \u00b15.24 $) \u00b7 delta 15 min -0.13 oz sur 0.18 oz \u00e9chang\u00e9es \u00b7 spread 0.76 $ \u00b7 murs acheteurs : 3 645.04 (3.3\u00d7) \u00b7 murs vendeurs : 3 652.25 (12.7\u00d7), 3 653.56 (11.0\u00d7)"
-  },
-  "checked": "2026-12-16T11:30:00+00:00",
+  "open": null,
+  "checked": "2026-12-16T11:35:00+00:00",
   "last_signal": "2026-12-16T10:55:00+00:00"
  },
  "calage": [
-  [
-   1797417656,
-   16.71
-  ],
   [
    1797417967,
    16.99
@@ -1166,6 +1146,10 @@
   [
    1797420952,
    17.87
+  ],
+  [
+   1797421262,
+   17.92
   ]
  ],
  "calage_trades": {
