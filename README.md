@@ -31,25 +31,6 @@ Le même test se lance aussi depuis GitHub : **Actions → Bot XAUUSD → Run wo
 
 ---
 
-## 🏢 MyComp : ta société d'agents sur Telegram (24 h/24)
-Écris à ton bot **n'importe quelle tâche, sans /** (par exemple « trouve-moi des missions freelance AVEVA », « compare CDI à 55 k€ et freelance à 550 €/jour », « analyse l'or pour demain »). Au passage suivant du bot (5 minutes au plus, parfois plus quand GitHub est chargé) :
-1. le bot répond « 👀 Tâche reçue » ;
-2. la **Direction** choisit les équipes utiles parmi **RH, Finance, R&D, Trading XAUUSD, Risques & Conformité, Technique, Communication & Image** ;
-3. les équipes travaillent **en même temps**, avec la recherche web ; toute idée de trading est relue par **Risques & Conformité** (1 % max par trade, stop obligatoire, gain:risque ≥ 1:2) ;
-4. tu reçois **un seul résultat** : la réponse, l'essentiel par équipe et la prochaine action.
-
-La société n'agit jamais à ta place : pas d'ordre de trading, pas de candidature, pas de paiement, pas de message à quelqu'un d'autre.
-
-**Ton profil (recommandé)** : ce dépôt est public, donc ton profil n'est pas dans le code. Ajoute-le en secret : **Settings → Secrets and variables → Actions → New repository secret**, nom `SOCIETE_PROFIL`, et colle un court résumé (métier, compétences, ce que tu cherches, ville). Sans lui, les équipes travaillent avec un profil générique.
-
-**Confidentialité** : le texte de tes tâches et les réponses ne sont jamais écrits dans les journaux GitHub ni dans state.json.
-
-**Réglages (config.json)** : `"societe"` (`true`/`false`), `"societe_model"` (`"claude-sonnet-5-5"` par défaut, `"claude-opus-5-5"` plus fin mais 2 fois plus cher, `"claude-haiku-5-5"` bien moins cher), `"societe_effort"` (`"low"`, `"medium"`, `"high"`), `"societe_recherches_max"` (recherches web par équipe, 5).
-
-**Coût** : une tâche appelle Claude 3 à 6 fois avec recherche web, soit quelques centimes à une vingtaine de centimes selon la tâche, plus environ 1 centime par recherche web. Ta limite de dépense mensuelle sur platform.claude.com s'applique.
-
----
-
 ## Si tu as déjà installé la version précédente sur GitHub
 1. Remplace **bot.py**, **config.json** et **README.md** : **Add file → Upload files**, glisse les 3 fichiers, puis **Commit changes**. GitHub remplace les anciens. Ne touche pas à **state.json**.
 2. Remplace le contenu de `.github/workflows/bot.yml` : clique sur le fichier, puis sur le ✏️ crayon, colle le nouveau contenu, puis **Commit changes**. Il contient maintenant la ligne `ANTHROPIC_API_KEY` : sans elle, Claude n'analyse jamais les signaux.

@@ -2260,8 +2260,6 @@ HELP = ("🤖 *Commandes du bot XAUUSD*\n"
         "/test : vérifie toutes les fonctionnalités (prix, 3 méthodes, Time Machine, risque, annonces, Claude)\n"
         "/bilan : bilan de la semaine en cours\n"
         "/aide : cette liste\n"
-        "🏢 *MyComp* : écris n'importe quelle tâche (sans /) et les équipes RH, Finance, R&D, Trading, "
-        "Risques, Technique et Communication travaillent ensemble pour te répondre.\n"
         "Le bot se lance toutes les 5 minutes : la réponse arrive dans les 5 minutes.")
 
 
@@ -2281,7 +2279,6 @@ def check_commands(cfg, state):
         return
     now = time.time()
     todo = []
-    taches = []
     for u in updates:
         state["tg_offset"] = u["update_id"] + 1
         m = u.get("message") or {}
@@ -2289,16 +2286,13 @@ def check_commands(cfg, state):
             continue  # seulement toi : les autres chats sont ignorés
         if now - m.get("date", 0) > 30 * 60:
             continue  # message trop ancien : on ne rejoue pas de vieilles commandes
-        raw = (m.get("text") or "").strip()
-        cmd = raw.lower().split("@")[0]
+        cmd = (m.get("text") or "").strip().lower().split("@")[0]
         if cmd in ("/test", "test"):
             todo.append("test")
         elif cmd in ("/bilan", "bilan"):
             todo.append("bilan")
         elif cmd in ("/aide", "aide", "/help", "/start"):
             todo.append("aide")
-        elif raw and not raw.startswith("/"):
-            taches.append(raw)  # tout autre message = une tâche pour la société MyComp
     for c in dict.fromkeys(todo):  # une seule fois chaque commande
         print(f"Commande Telegram : /{c}")
         if c == "test":
@@ -2307,13 +2301,6 @@ def check_commands(cfg, state):
             maybe_weekly_report(state, cfg, force=True)
         else:
             send(HELP)
-    if taches:
-        save_state(state)  # offset enregistré avant le travail : une tâche n'est jamais traitée deux fois
-        import societe
-
-        for tache in taches[:3]:
-            print("Société : nouvelle tâche reçue")  # le texte n'est jamais écrit dans les journaux (dépôt public)
-            societe.handle(tache, cfg, send)
 
 
 def main():
