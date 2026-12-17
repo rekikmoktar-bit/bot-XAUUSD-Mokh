@@ -1,9 +1,9 @@
 {
  "last": {
-  "5m|ob": "2026-12-17T20:20:00+00:00",
-  "15m": "2026-12-17T20:00:00+00:00",
-  "15m|ob": "2026-12-17T20:00:00+00:00",
-  "15m|ict": "2026-12-17T20:00:00+00:00",
+  "5m|ob": "2026-12-17T20:25:00+00:00",
+  "15m": "2026-12-17T20:15:00+00:00",
+  "15m|ob": "2026-12-17T20:15:00+00:00",
+  "15m|ict": "2026-12-17T20:15:00+00:00",
   "1h|tendance": "2026-12-17T19:00:00+00:00"
  },
  "journal": [
@@ -1307,10 +1307,6 @@
  },
  "calage": [
   [
-   1797536154,
-   21.18
-  ],
-  [
    1797536465,
    21.31
   ],
@@ -1353,6 +1349,10 @@
   [
    1797539149,
    20.32
+  ],
+  [
+   1797539477,
+   20.17
   ]
  ],
  "calage_trades": {
@@ -1407,10 +1407,6 @@
  },
  "calage_hl": [
   [
-   1797536154,
-   -1.42
-  ],
-  [
    1797536465,
    -0.09
   ],
@@ -1453,13 +1449,17 @@
   [
    1797539149,
    -0.88
+  ],
+  [
+   1797539477,
+   -0.79
   ]
  ],
  "suivis": {
   "1h|tendance|2026-12-16T23:00:00+00:00": {
    "tf": "1h",
    "dec": "NUIT",
-   "checked": "2026-12-17T20:20:00+00:00",
+   "checked": "2026-12-17T20:25:00+00:00",
    "trade": {
     "dir": 1,
     "entry": 3660.3250000000003,
@@ -1499,7 +1499,7 @@
   "15m|ob|2026-12-17T14:30:00+00:00": {
    "tf": "15m",
    "dec": "VOTE",
-   "checked": "2026-12-17T20:20:00+00:00",
+   "checked": "2026-12-17T20:25:00+00:00",
    "trade": {
     "dir": 1,
     "entry": 3674.9399999999996,
@@ -1539,7 +1539,7 @@
   "15m|2026-12-17T17:00:00+00:00": {
    "tf": "15m",
    "dec": "VOTE",
-   "checked": "2026-12-17T20:20:00+00:00",
+   "checked": "2026-12-17T20:25:00+00:00",
    "trade": {
     "dir": 1,
     "entry": 3688.0699999999997,
@@ -1578,7 +1578,7 @@
   "5m|ob|2026-12-17T19:30:00+00:00": {
    "tf": "5m",
    "dec": "VOTE",
-   "checked": "2026-12-17T20:20:00+00:00",
+   "checked": "2026-12-17T20:25:00+00:00",
    "trade": {
     "dir": 1,
     "entry": 3709.23,
@@ -1618,22 +1618,23 @@
  },
  "cadre_ko": 0,
  "plan": {
-  "biais": "vente",
-  "resume": "Le sens \u00e0 privil\u00e9gier reste la vente : D1 et H4 sont baissi\u00e8res et le momentum 60 jours est n\u00e9gatif. Cette nuit, l'or a rebondi de 3 658 (cl\u00f4ture de la veille) \u00e0 3 679.57, donc il est entr\u00e9 dans la zone de vente 3 676\u20133 704 ; l'H1 est pass\u00e9e de baissi\u00e8re \u00e0 neutre et l'ADX est tomb\u00e9 de 37 \u00e0 26, la tendance est donc moins forte. Aujourd'hui, le Philly Fed \u00e0 14h30 peut faire bouger l'or, et la zone 3 676\u20133 704 sera test\u00e9e avant lui.",
-  "achat": "Pas d'achat dans le sens de la tendance ; \u00e0 envisager seulement apr\u00e8s une cl\u00f4ture H1 au-dessus de 3 704.18 qui tient au test suivant, objectif 3 725.38.",
-  "vente": "Vendre un rejet de la zone 3 676\u20133 704 (bougie H1 qui ne cl\u00f4ture pas au-dessus de 3 704.18, stop au-dessus), ou vendre apr\u00e8s une cl\u00f4ture H1 sous 3 652.48 (bas de l'Asie \u00e0 3 652.57), objectifs 3 613.78 puis 3 600.",
+  "biais": "neutre",
+  "resume": "Seules 2 tendances sur 4 sont baissi\u00e8res (D1 et momentum 60 jours), donc pas de majorit\u00e9 : H1 est haussi\u00e8re et H4 neutre, ce sont elles qui ne sont pas d'accord. Le prix (3 713.62) se trouve sous les sommets r\u00e9cents 3 718.52 et 3 725.62, et les fonds restent nets acheteurs (+107 629 contrats).",
+  "achat": "Chercher un achat seulement apr\u00e8s une cl\u00f4ture H1 au-dessus de 3 725.62 (sommet H1 r\u00e9cent), puis un retour qui tient ce niveau. Premier objectif : 3 747.42, haut des 5 derni\u00e8res s\u00e9ances.",
+  "vente": "Chercher une vente si le prix rejette la zone 3 718.52-3 725.62 (m\u00e8che au-dessus puis cl\u00f4ture H1 sous 3 710), ou apr\u00e8s une cl\u00f4ture H1 sous 3 669.92. Objectif : 3 652.42, puis 3 614.02.",
   "niveaux": [
-   "3 600 : chiffre rond sous le bas de s\u00e9ance, stops probables, cible de la baisse",
-   "3 613.78 : bas de la s\u00e9ance en cours, une cassure peut d\u00e9clencher des stops",
-   "3 652.48 : bas de la s\u00e9ance pr\u00e9c\u00e9dente et creux H1, premier seuil \u00e0 casser pour vendre",
-   "3 676.08 : creux H1 r\u00e9cent, devenu r\u00e9sistance probable",
-   "3 704.18 : haut de s\u00e9ance et zone de cl\u00f4ture de la veille (3 702.48), invalide le biais vendeur s'il est cl\u00f4tur\u00e9 au-dessus en H1"
+   "3 747.42 : haut des 5 derni\u00e8res s\u00e9ances, stops probables au-dessus",
+   "3 725.62 : sommet H1 r\u00e9cent, r\u00e9sistance cl\u00e9",
+   "3 718.52 : haut de la s\u00e9ance en cours",
+   "3 700 : chiffre rond, proche du haut pr\u00e9c\u00e9dent 3 704.42, stops group\u00e9s",
+   "3 652.42 : bas de la s\u00e9ance en cours, proche du bas H4 3 652.4",
+   "3 614.02 : bas des 5 derni\u00e8res s\u00e9ances, support majeur"
   ],
-  "eviter": "Ne pas trader de 14h15 \u00e0 14h45 autour du Philly Fed, ni au milieu de la zone 3 625\u20133 655 o\u00f9 il n'y a pas de niveau clair. Prudence aussi sur les ventes tardives vers 3 613.78 sans nouveau signal, car les fonds sont tr\u00e8s acheteurs et un rebond brusque reste possible.",
-  "lecons": "L'\u00e9chantillon du jour est petit : Confluence Pro (5m et 15m) a gagn\u00e9 (5 trades sur 9 avec TP1 atteint, +3.66R), alors que l'Order block SMC a perdu (1 trade sur 4 avec TP1 atteint, -1.67R), mais sur 30 jours les strat\u00e9gies restent n\u00e9gatives (Confluence Pro 5m -7.69R), donc rien de fiable \u00e0 en conclure.",
-  "fait": "2026-12-16",
-  "votes": "Tendance D1 baissi\u00e8re \u00b7 momentum 60 jours n\u00e9gatif \u00b7 H4 baissi\u00e8re \u00b7 H1 neutre",
-  "quand": "17/12 08:01"
+  "eviter": "Ne pas trader au milieu de la zone 3 700-3 718 sans cl\u00f4ture H1 claire, ni juste avant et pendant les annonces de 16:00 (Michigan, anticipations d'inflation). \u00c9viter aussi l'Asie, o\u00f9 l'activit\u00e9 est faible : attendre Londres puis New York.",
+  "lecons": "Sur 24 h, l'\u00e9chantillon est trop petit pour conclure : 5 trades gagnants contre 6 perdants, avec des gains surtout sur le 5m et en mode silencieux, et des pertes surtout sur le 15m. Sur 30 jours la plupart des strat\u00e9gies sont n\u00e9gatives, donc prudence et attendre une confirmation de cl\u00f4ture.",
+  "fait": "2026-12-17",
+  "votes": "Tendance D1 baissi\u00e8re \u00b7 momentum 60 jours n\u00e9gatif \u00b7 H4 neutre \u00b7 H1 haussi\u00e8re",
+  "quand": "17/12 21:31"
  },
  "plan_essais": 0,
  "matin": "2026-12-17",
