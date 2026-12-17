@@ -100,5 +100,7 @@
   "ict_mss_bars": 20,
   "ict_max_age": 30,
   "ict_confirm_bars": 3,
-  "ict_disp_atr": 2.0
+  "ict_disp_atr": 2.0,
+  "tilt_losses": 2,
+  "tilt_extra_note": 1
 }

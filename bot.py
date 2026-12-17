@@ -997,6 +997,8 @@ def format_signal(t, tf, cfg, verdict=None, note="", status=""):
         lines.append(f"🧠 {verdict.get('resume', '')}")
         if verdict.get("vigilance"):
             lines.append(f"⚠️ {verdict['vigilance']}")
+        if verdict.get("lecon"):
+            lines.append(f"📚 {verdict['lecon']}")
     if note:
         lines.append(note)
     if (SPOT["ok"] is False) if method_of(t) == "carnet" else (SPOT["hl_ok"] is False):
@@ -1292,7 +1294,71 @@ def trend_text(close, fast=50, slow=200):
     return f"{side} (EMA{fast} {px(ef)}, EMA{slow} {px(es)}, pente EMA{fast} {slope:+.2f} $ sur 5 bougies)"
 
 
-def market_context(df, x, t, tf, news, extra="", plan=""):
+def candle_reading(df, d):
+    """Steve Nison : figure de bougies japonaises sur les dernières bougies, et si elle confirme le sens du trade."""
+    if len(df) < 4:
+        return "historique insuffisant"
+    o, h, l, c = (df[k].iloc[-3:].to_numpy() for k in ("Open", "High", "Low", "Close"))
+    rng = max(h[-1] - l[-1], 1e-9)
+    body = abs(c[-1] - o[-1])
+    up_w, lo_w = h[-1] - max(o[-1], c[-1]), min(o[-1], c[-1]) - l[-1]
+    found = []  # (nom, sens) : +1 haussier, -1 baissier, 0 indécision
+    if c[-1] > o[-1] and c[-2] < o[-2] and c[-1] >= o[-2] and o[-1] <= c[-2]:
+        found.append(("avalement haussier", 1))
+    if c[-1] < o[-1] and c[-2] > o[-2] and c[-1] <= o[-2] and o[-1] >= c[-2]:
+        found.append(("avalement baissier", -1))
+    if lo_w >= 2 * body and up_w <= 0.35 * rng:
+        found.append(("marteau / pin bar haussière (mèche basse rejetée)", 1))
+    if up_w >= 2 * body and lo_w <= 0.35 * rng:
+        found.append(("étoile filante / pin bar baissière (mèche haute rejetée)", -1))
+    if body <= 0.1 * rng:
+        found.append(("doji (indécision)", 0))
+    b1 = abs(c[-2] - o[-2])
+    if c[-3] < o[-3] and b1 <= 0.35 * abs(c[-3] - o[-3]) and c[-1] > o[-1] and c[-1] > (o[-3] + c[-3]) / 2:
+        found.append(("étoile du matin", 1))
+    if c[-3] > o[-3] and b1 <= 0.35 * abs(c[-3] - o[-3]) and c[-1] < o[-1] and c[-1] < (o[-3] + c[-3]) / 2:
+        found.append(("étoile du soir", -1))
+    if h[-1] <= h[-2] and l[-1] >= l[-2]:
+        found.append(("inside bar (compression)", 0))
+    if not found:
+        side = "haussière" if c[-1] > o[-1] else "baissière" if c[-1] < o[-1] else "neutre"
+        return f"aucune figure nette · dernière bougie {side}, corps = {body / rng * 100:.0f} % de son range"
+    txt = []
+    for name, s_ in found:
+        verdict = "CONFIRME le trade" if s_ == d else "CONTRE le trade" if s_ == -d else "neutre"
+        txt.append(f"{name} → {verdict}")
+    return " ; ".join(txt)
+
+
+def structure_text(df, d):
+    """Livermore « ligne de moindre résistance » / Murphy : suite de sommets et de creux récents."""
+    ph, pl = swing_levels(df, n=120)
+    if len(ph) < 2 or len(pl) < 2:
+        return "pas assez de sommets/creux récents"
+    hh, hl = ph.iloc[-1] > ph.iloc[-2], pl.iloc[-1] > pl.iloc[-2]
+    if hh and hl:
+        s_, txt = 1, "haussière (sommets et creux de plus en plus hauts)"
+    elif not hh and not hl:
+        s_, txt = -1, "baissière (sommets et creux de plus en plus bas)"
+    else:
+        s_, txt = 0, "mixte (range ou retournement en cours)"
+    return txt + (" → dans le sens du trade" if s_ == d else " → CONTRE le trade" if s_ == -d else "")
+
+
+def losing_streak(state):
+    """Nombre de pertes d'affilée sur les derniers trades réellement envoyés (« à prendre »)."""
+    n = 0
+    for j in reversed(state.get("journal", [])):
+        if not j.get("ok"):
+            continue
+        if j["r"] < -1e-4:
+            n += 1
+        else:
+            break
+    return n
+
+
+def market_context(df, x, t, tf, news, extra="", plan="", streak=0):
     e, risk = t["entry"], t["risk"]
     last = df.index[-1]
     days = ny_day(df.index)
@@ -1338,6 +1404,8 @@ def market_context(df, x, t, tf, news, extra="", plan=""):
         f"RSI : {row['rsi']:.1f} · ADX : {row['adx']:.1f} (DI+ {row['diP']:.1f} / DI- {row['diM']:.1f})",
         f"Écart du prix à l'EMA21 : {(e - row['emaF']) / atr:+.2f} ATR",
         f"Tendance {tf} : {trend_text(df['Close'])}",
+        f"Bougies japonaises (Nison) : {candle_reading(df, t['dir'])}",
+        f"Structure {tf} (Livermore, ligne de moindre résistance) : {structure_text(df, t['dir'])}",
     ]
     if tf in ("1m", "5m"):
         lines.append(f"Tendance 15m : {trend_text(resample_ohlc(df, '15min')['Close'])}")
@@ -1348,6 +1416,8 @@ def market_context(df, x, t, tf, news, extra="", plan=""):
         lines.append(f"Range du jour : {row['usedR']:.2f} × l'ATR journalier ({row['dATR']:.1f} $) · ADX 1h : {row['adxH1']:.0f}")
     if plan:
         lines.append("\n" + plan)
+    if streak:
+        lines.append(f"\nDiscipline : les {streak} derniers trades « à prendre » ont été perdants d'affilée.")
     if t.get("news") or NEWS_NOW:
         lines.append("\nNEWS EN COURS : " + (NEWS_NOW.get("text") or t["news"]))
     lines.append("\nAnnonces économiques USD (heure de Paris) :")
@@ -1798,13 +1868,16 @@ def chart_png(df, x, t, tf, cfg):
 # ───────────────────────────── analyse par Claude ─────────────────────────────
 SYSTEM_PROMPT = """Tu es un trader professionnel spécialisé dans l'or (XAUUSD) en intraday et un gestionnaire de risque exigeant.
 Un système automatique (indicateur « Confluence Pro ») propose un trade. Ton rôle : noter ce trade pour décider s'il mérite d'être pris, en t'appuyant sur les principes des grands classiques du trading :
-- Tendance et unités de temps multiples (Elder, Triple Screen ; Murphy) : un signal contre la tendance supérieure est plus faible.
-- Contexte et action des prix (Al Brooks) : tendance claire ou range ? qualité de la bougie signal ? marché trop étendu loin de sa moyenne ?
-- Supports et résistances : un achat juste sous une résistance (plus haut d'hier, sommet récent, chiffre rond, haut du range Asie) ou une vente juste au-dessus d'un support laisse peu de place ; il faut idéalement au moins 1R de champ libre jusqu'au premier obstacle.
-- Liquidité : les plus hauts/plus bas évidents attirent souvent des mèches (chasse aux stops) ; un stop placé juste derrière un niveau évident est fragile.
-- Volatilité et sessions : l'or bouge surtout à Londres et New York ; la session Asie et la fin de New York donnent plus de faux signaux.
+Applique la GRILLE DES LIVRES suivante, point par point :
+- Murphy (Analyse technique des marchés financiers) et Elder (Triple Screen) : tendance de l'unité supérieure d'abord ; un signal contre elle est plus faible. Supports, résistances et chiffres ronds : un achat juste sous une résistance (plus haut d'hier, sommet récent, chiffre rond, haut du range Asie) ou une vente juste au-dessus d'un support laisse peu de place.
+- Livermore (Mémoires d'un spéculateur) : trader dans la ligne de moindre résistance (structure de sommets et creux indiquée dans le contexte) ; entrer près d'un point pivot qui vient de céder, pas au milieu de nulle part ; la patience paie, ne pas forcer un trade dans un marché qui hésite.
+- Nison (bougies japonaises) : une figure de retournement ou de continuation n'a de valeur qu'à un niveau important et dans le contexte ; une bougie qui CONTREDIT le trade (indiquée dans le contexte) est un vrai défaut, un doji ou une inside bar demande une confirmation.
+- Al Brooks : tendance claire ou range ? marché trop étendu loin de sa moyenne ? qualité de la bougie signal ?
+- Aziz (Comment vivre du day trading) : ne prendre que des setups nets, au moins 2R de champ libre jusqu'au premier obstacle pour un 9 ou un 10 (1R au minimum), éviter l'heure creuse et les marchés sans volume. Liquidité : les plus hauts/plus bas évidents attirent les mèches ; un stop juste derrière un niveau évident est fragile.
+- Schwager (Les magiciens des marchés) : le point commun des grands traders est le contrôle du risque ; le stop doit être à un endroit logique (où l'idée est invalidée), pas un chiffre arbitraire.
+- Douglas (Traders : entrez dans la zone) et Hougaard (Best Loser Wins) : penser en probabilités et en R, chaque trade n'est qu'un parmi une série ; un bon setup peut perdre. Être sélectif et défini sur le risque. Si le contexte signale plusieurs pertes d'affilée, sois plus exigeant : c'est là qu'on prend des trades de revanche.
+- Volatilité et sessions : l'or bouge surtout à Londres et New York ; Asie et fin de New York donnent plus de faux signaux.
 - Annonces économiques : éviter d'entrer dans les 30 minutes avant une annonce USD à fort impact (CPI, NFP, FOMC, PCE…). Juste après, un « news trade » est possible, seulement dans le sens du chiffre et de la réaction du prix.
-- Gestion du risque (Van Tharp, Mark Douglas) : penser en R et en probabilités, être sélectif, ne garder que les configurations au-dessus de la moyenne.
 
 Études de référence (à utiliser comme repères, pas comme certitudes) :
 - Moskowitz, Ooi & Pedersen, « Time Series Momentum » (2012) ; Hurst, Ooi & Pedersen, « A Century of Evidence on Trend-Following » (2017) : sur les contrats à terme, matières premières comprises, la tendance des derniers mois tend à continuer.
@@ -1836,7 +1909,7 @@ Donne une NOTE de 1 à 10 à la QUALITÉ DU TRADE proposé (pas à ta certitude)
 - 5-6 : médiocre. 1-4 : mauvais.
 Les notes 9 et 10 sont marquées « à prendre » et engagent de l'argent réel : elles doivent rester rares et se mériter. Ne gonfle jamais une note ; dans le doute, mets la plus basse. Ne modifie pas l'entrée, le SL ni les TP.
 Réponds UNIQUEMENT avec un objet JSON valide, en français, sans texte autour :
-{"note": entier de 1 à 10, "resume": "une phrase courte (20 mots max)", "raisons": ["raison 1", "raison 2", "raison 3"], "vigilance": "le principal point à surveiller, en quelques mots", "news_trade": true si une actualité en cours est le moteur principal du mouvement et va dans le sens du trade, sinon false}"""
+{"note": entier de 1 à 10, "resume": "une phrase courte (20 mots max)", "raisons": ["raison 1", "raison 2", "raison 3"], "vigilance": "le principal point à surveiller, en quelques mots", "lecon": "le principe des livres qui compte le plus pour ce trade, avec l'auteur (15 mots max)", "news_trade": true si une actualité en cours est le moteur principal du mouvement et va dans le sens du trade, sinon false}"""
 
 
 def ask_claude(png, context, t, tf, cfg):
@@ -2015,7 +2088,8 @@ def review_signal(df, x, t, tf, cfg, source, state, events=()):
         send(base_msg)
         return "SANS_IA"
 
-    verdict, err = ask_claude(png, market_context(df, x, t, tf, news, tm_txt, plan_for_prompt(state)), t, tf, cfg)
+    streak = losing_streak(state)
+    verdict, err = ask_claude(png, market_context(df, x, t, tf, news, tm_txt, plan_for_prompt(state), streak), t, tf, cfg)
     if verdict is None:
         print(f"{tf} : {err}")
         if solo:
@@ -2027,6 +2101,11 @@ def review_signal(df, x, t, tf, cfg, source, state, events=()):
         return "ERREUR_IA"
 
     dec, note = verdict["decision"], verdict["note"]
+    tilt = cfg.get("tilt_losses", 2)
+    if tilt and streak >= tilt and dec == "PRENDRE" and note < cfg.get("ai_take_min", 9) + cfg.get("tilt_extra_note", 1):
+        dec = "PRESQUE"  # Douglas / Hougaard : après une série de pertes, seuls les meilleurs setups passent
+        verdict["vigilance"] = (f"{streak} pertes d'affilée : il faut {cfg.get('ai_take_min', 9) + cfg.get('tilt_extra_note', 1)}/10 "
+                                "pour « à prendre ». Pas de trade de revanche.")
     if solo and note < cfg.get("vote_solo_note", 8):
         print(f"{tf} {METHOD_LABEL[method_of(t)]} : {sum(v)}/5 stratégies et note {note}/10, pas assez bon pour partir seul")
         return "VOTE"
@@ -2753,7 +2832,7 @@ def run_carnet(cfg, state, cadre=None):
     add_followed(state, tf, t, dec, t["opened"])
 
 
-BOT_VERSION = "3.2-recap-matin"
+BOT_VERSION = "3.3-livres"
 
 
 def load_cadre(cfg):
@@ -2786,9 +2865,11 @@ def run_once(cfg, state):
             migrate_open_trades(cfg, state)
             state["last"] = {}  # nouvelle source de prix : on repart des bougies à venir, sans renvoyer le passé
         send(
-            "🆕 *Bot XAUUSD mis à jour (v3.2)*\n"
-            "• ☀️ Récap complet chaque matin à 8h, du lundi au vendredi : sens du jour, Asian High / Low, niveaux, news, scénarios, trades en cours\n"
-            "• Commande /matin pour le recevoir quand tu veux\n"
+            "🆕 *Bot XAUUSD mis à jour (v3.3)*\n"
+            "• 📚 Claude note maintenant chaque trade avec la grille des grands livres : Murphy, Elder, Livermore, Nison, Aziz, Schwager, Douglas, Hougaard\n"
+            "• 🕯️ Lecture des bougies japonaises et de la structure (sommets/creux) envoyée à l'analyse\n"
+            "• 🧘 Après 2 pertes d'affilée, il faut 10/10 pour « à prendre » (pas de trade de revanche)\n"
+            "• Chaque signal affiche la leçon du livre qui compte le plus (📚)\n"
         )
         print(official_figures() or "Chiffres officiels : non disponibles")
     state["version"] = BOT_VERSION
