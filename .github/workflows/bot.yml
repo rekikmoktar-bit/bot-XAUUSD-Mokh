@@ -24,7 +24,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
+      # Toujours partir de la DERNIÈRE version de main (et pas du commit au moment du déclenchement) :
+      # un run en attente derrière un autre repartirait sinon d'un state.json périmé → conflit au push.
       - uses: actions/checkout@v4
+        with:
+          ref: main
 
       - uses: actions/setup-python@v5
         with:
@@ -45,4 +49,17 @@ jobs:
           git config user.name "bot-xauusd"
           git config user.email "bot-xauusd@users.noreply.github.com"
           git add state.json
-          git diff --cached --quiet || (git commit -m "état du bot" && git pull --rebase && git push)
+          git diff --cached --quiet && exit 0          # rien de nouveau à enregistrer
+          git commit -m "état du bot"
+          # Si main a bougé entre-temps : on rejoue notre commit par-dessus.
+          # En cas de conflit sur state.json, « -X theirs » (pendant un rebase) garde la version
+          # que CE run vient d'écrire, la plus récente. On réessaie 3 fois.
+          for i in 1 2 3; do
+            if git pull --rebase -X theirs origin main && git push origin HEAD:main; then
+              exit 0
+            fi
+            git rebase --abort 2>/dev/null || true
+            sleep $((i * 5))
+          done
+          echo "::error::Impossible d'enregistrer state.json après 3 essais"
+          exit 1
