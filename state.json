@@ -1,6 +1,6 @@
 {
  "last": {
-  "5m|ob": "2026-12-18T00:45:00+00:00",
+  "5m|ob": "2026-12-18T00:50:00+00:00",
   "15m": "2026-12-18T00:30:00+00:00",
   "15m|ob": "2026-12-18T00:30:00+00:00",
   "15m|ict": "2026-12-18T00:30:00+00:00",
@@ -1220,6 +1220,19 @@
    "dec": "VOTE",
    "nv": 0,
    "news": false
+  },
+  {
+   "t": "2026-12-18T00:55:55.365554+00:00",
+   "week": "2026-S51",
+   "tf": "5m",
+   "dir": -1,
+   "method": "carnet",
+   "r": -1.0,
+   "kind": "stop",
+   "ok": false,
+   "dec": "NUIT",
+   "nv": 3,
+   "news": false
   }
  ],
  "last_report": "2026-S50",
@@ -1348,10 +1361,6 @@
  },
  "calage": [
   [
-   1797551743,
-   21.14
-  ],
-  [
    1797552096,
    21.61
   ],
@@ -1394,6 +1403,10 @@
   [
    1797555055,
    22.44
+  ],
+  [
+   1797555353,
+   22.92
   ]
  ],
  "calage_trades": {
@@ -1449,10 +1462,6 @@
  },
  "calage_hl": [
   [
-   1797551743,
-   -1.31
-  ],
-  [
    1797552096,
    -0.58
   ],
@@ -1495,13 +1504,17 @@
   [
    1797555055,
    -0.35
+  ],
+  [
+   1797555353,
+   0.97
   ]
  ],
  "suivis": {
   "1h|tendance|2026-12-16T23:00:00+00:00": {
    "tf": "1h",
    "dec": "NUIT",
-   "checked": "2026-12-18T00:45:00+00:00",
+   "checked": "2026-12-18T00:50:00+00:00",
    "trade": {
     "dir": 1,
     "entry": 3660.3250000000003,
@@ -1541,7 +1554,7 @@
   "1h|tendance|2026-12-17T21:00:00+00:00": {
    "tf": "1h",
    "dec": "EVITER",
-   "checked": "2026-12-18T00:45:00+00:00",
+   "checked": "2026-12-18T00:50:00+00:00",
    "trade": {
     "dir": -1,
     "entry": 3694.485,
@@ -1576,46 +1589,6 @@
      false
     ],
     "detail": "D\u00e9clencheurs : Prise de liquidit\u00e9 de la veille"
-   }
-  },
-  "5m|carnet|2026-12-18T00:40:00+00:00": {
-   "tf": "5m",
-   "dec": "NUIT",
-   "checked": "2026-12-18T00:45:00+00:00",
-   "trade": {
-    "dir": -1,
-    "entry": 3687.78,
-    "stop": 3695.2893662291294,
-    "sl0": 3695.2893662291294,
-    "risk": 7.509366229129228,
-    "tp1": 3680.270633770871,
-    "tp2": 3672.7612675417417,
-    "tp3": 3665.2519013126125,
-    "hit1": false,
-    "hit2": false,
-    "remaining": 1.0,
-    "realized": 0.0,
-    "stop_r": -1.0,
-    "has_tp3": true,
-    "opened": "2026-12-18T00:40:00+00:00",
-    "method": "carnet",
-    "score": 4,
-    "checks": [
-     true,
-     true,
-     true,
-     true,
-     false
-    ],
-    "trigger": "Mur vendeur \u00e0 3 688.50\u20133 689.00 (3.9\u00d7 la taille moyenne)",
-    "detail": "Carnet Kraken PAXG/USD (3 lectures) : d\u00e9s\u00e9quilibre -23 % (acheteurs 30.5 oz / vendeurs 50.1 oz \u00e0 \u00b13.75 $) \u00b7 delta 15 min -0.15 oz sur 0.16 oz \u00e9chang\u00e9es \u00b7 spread 0.35 $ \u00b7 murs acheteurs : 3 685.00 (3.6\u00d7) \u00b7 murs vendeurs : 3 688.50 (3.9\u00d7), 3 690.00 (6.4\u00d7)",
-    "votes": [
-     true,
-     true,
-     true,
-     false,
-     false
-    ]
    }
   }
  },
