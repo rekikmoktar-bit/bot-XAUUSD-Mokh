@@ -65,7 +65,35 @@ Sous chaque trade, 3 boutons : **❌ No trade**, **1️⃣ 1 position**, **3️�
 - 1 position : fermée au TP1 → SL = -1R, TP1 = +1R.
 - 3 positions : la 1re au TP1, la 2e au TP2, la 3e au TP3 ; les positions restantes suivent le SL du bot. SL = -3R · TP1 puis break-even = +1R · TP2 puis SL au TP1 = 1 + 2 + 1 = +4R · TP3 = 1 + 2 + 3 = +6R.
 - Chaque message TP/SL affiche ton résultat, et le bilan du vendredi ajoute « Tes trades réellement pris ».
-- **/aide** : liste des commandes.
+- **/demo** : compte démo PU Prime (solde, positions ouvertes, réglages).
+
+### ⚡ Compte démo PU Prime : exécution des trades
+Deux modes, en même temps :
+- **Automatique** : chaque trade **À PRENDRE (9-10/10)** est passé tout seul sur le compte démo, et un message ⚡ le confirme.
+- **Bouton « ⚡ Exécuter sur démo »** sous chaque trade envoyé (même 8/10, 7/10 ou non validé) : exécution immédiate. Le bot écoute Telegram entre ses passages, donc l'exécution prend quelques secondes en général, et 5 minutes au pire.
+
+Comment l'ordre est passé : 3 positions (TP1, TP2, TP3) au marché, avec le SL du bot. Chaque position risque 1R = 1 % du solde démo. Le SL passe au break-even après TP1, puis au niveau du TP1 après TP2. Quand le bot clôt le trade, les positions encore ouvertes sont fermées. L'ordre est refusé si le trade est terminé, si le TP1 est déjà touché, si le prix est parti de plus de 0,5R vers le TP1 ou si le signal a plus de 4 h. **Le bot refuse tout compte qui n'est pas un compte DÉMO.**
+
+Mise en place (une seule fois) :
+1. Ouvre un compte **démo MT5** chez PU Prime et garde le login, le mot de passe et le serveur (ex. PUPrime-Demo).
+2. Crée un compte sur **app.metaapi.cloud**. Ajoute ton compte MT5 (login, mot de passe, serveur) et note son **ID** ainsi que sa **région** (london, new-york…). MetaApi est gratuit pour un seul compte.
+3. Récupère ton **jeton API** sur app.metaapi.cloud/token.
+4. Dans GitHub : **Settings → Secrets and variables → Actions → New repository secret**. Ajoute `METAAPI_TOKEN` (le jeton) et `METAAPI_ACCOUNT_ID` (l'ID du compte).
+5. Dans `config.json`, bloc `demo` : mets `"actif": true` et la bonne `"region"`. Envoie ensuite **/demo** au bot pour vérifier.
+
+| Réglage du bloc `demo` | Rôle |
+|---|---|
+| `actif` | interrupteur général |
+| `execution_auto`, `auto_niveaux` | exécution automatique ; `["PRENDRE"]` = 9-10/10, ajoute `"PRESQUE"` pour 8/10 |
+| `bouton_execution` | bouton ⚡ sous chaque trade |
+| `positions` | 3 (TP1, TP2, TP3) ou 1 (TP1) |
+| `risque_pourcent_par_position`, `max_lots_par_position` | taille : 1R = % du solde démo, par position |
+| `symbole`, `region` | symbole de l'or chez le broker (trouvé tout seul si c'est XAUUSD.s par exemple), région MetaApi |
+| `ecart_max_r`, `age_max_minutes` | refus si le prix est déjà trop parti ou si le signal est trop vieux |
+| `suivre_sl_du_bot`, `fermer_a_la_fin_du_bot` | break-even / SL au TP1, fermeture à la fin du trade du bot |
+| `ecoute_secondes` | temps d'écoute de Telegram après chaque passage, pour un bouton exécuté en quelques secondes |
+
+Tes autres réglages ne changent pas : le compte démo n'utilise que ce bloc.
 
 Le même test se lance aussi depuis GitHub : **Actions → Bot XAUUSD → Run workflow**, coche la case **Test**, puis **Run workflow**.
 

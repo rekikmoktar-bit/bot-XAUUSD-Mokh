@@ -102,5 +102,21 @@
   "ict_confirm_bars": 3,
   "ict_disp_atr": 2.0,
   "tilt_losses": 2,
-  "tilt_extra_note": 1
+  "tilt_extra_note": 1,
+  "demo": {
+    "actif": false,
+    "execution_auto": true,
+    "auto_niveaux": ["PRENDRE"],
+    "bouton_execution": true,
+    "positions": 3,
+    "risque_pourcent_par_position": 1.0,
+    "max_lots_par_position": 5.0,
+    "symbole": "XAUUSD",
+    "region": "london",
+    "ecart_max_r": 0.5,
+    "age_max_minutes": 240,
+    "suivre_sl_du_bot": true,
+    "fermer_a_la_fin_du_bot": true,
+    "ecoute_secondes": 180
+  }
 }
