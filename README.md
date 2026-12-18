@@ -58,6 +58,13 @@ La note de Claude ne peut pas être testée sur le passé : c'est elle qui doit 
 - **/matin** : récapitulatif du jour.
 - **/plan** : refait l'analyse du soir maintenant.
 - **/bilan** : bilan de la semaine en cours.
+- **/r** : tes R réels de la semaine, d'après tes réponses aux boutons.
+
+### 👤 Trades pris : No trade / 1 position / 3 positions
+Sous chaque trade, 3 boutons : **❌ No trade**, **1️⃣ 1 position**, **3️⃣ 3 positions**. Tu peux répondre à tout moment, même après la fin du trade (et changer d'avis). Le bot lit ta réponse à son passage suivant (5 minutes max).
+- 1 position : fermée au TP1 → SL = -1R, TP1 = +1R.
+- 3 positions : la 1re au TP1, la 2e au TP2, la 3e au TP3 ; les positions restantes suivent le SL du bot. SL = -3R · TP1 puis break-even = +1R · TP2 puis SL au TP1 = 1 + 2 + 1 = +4R · TP3 = 1 + 2 + 3 = +6R.
+- Chaque message TP/SL affiche ton résultat, et le bilan du vendredi ajoute « Tes trades réellement pris ».
 - **/aide** : liste des commandes.
 
 Le même test se lance aussi depuis GitHub : **Actions → Bot XAUUSD → Run workflow**, coche la case **Test**, puis **Run workflow**.

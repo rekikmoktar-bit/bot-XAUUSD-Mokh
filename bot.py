@@ -813,15 +813,18 @@ def is_night(cfg_or_none=None, now=None):
     return (a <= m < b) if a <= b else (m >= a or m < b)
 
 
-def send(text):
+def send(text, buttons=None):
     token = (os.getenv("TELEGRAM_TOKEN") or "").strip()
     chat = (os.getenv("TELEGRAM_CHAT_ID") or "").strip()
     if not (token and chat):
-        print("----- (mode test : TELEGRAM_TOKEN / TELEGRAM_CHAT_ID non définis) -----\n" + text + "\n")
+        print("----- (mode test : TELEGRAM_TOKEN / TELEGRAM_CHAT_ID non définis) -----\n" + text + "\n"
+              + (" | ".join(b["text"] for row in buttons["inline_keyboard"] for b in row) + "\n" if buttons else ""))
         return
     url = f"https://api.telegram.org/bot{token}/sendMessage"
     # 1er essai avec mise en forme ; si Telegram la refuse, renvoi en texte simple
     quiet = {"disable_notification": "true"} if is_night() else {}  # la nuit : sans sonnerie
+    if buttons:
+        quiet["reply_markup"] = json.dumps(buttons)  # boutons sous le message (No trade / 1 position / 3 positions)
     for payload in ({"chat_id": chat, "text": text, "parse_mode": "Markdown", **quiet},
                     {"chat_id": chat, "text": text.replace("*", ""), **quiet}):
         for attempt in range(2):
@@ -844,6 +847,78 @@ def send(text):
                 print(f"Telegram : erreur {e}")
                 time.sleep(5)
     print("Telegram : message NON envoyé")
+
+
+# ───────────────────────────── trades pris : No trade / 1 position / 3 positions ─────────────────────────────
+# Sous chaque trade, 3 boutons. Tu réponds quand tu veux (même après la fin du trade) ; le bot lit ta réponse
+# à son passage suivant (5 minutes max) et calcule TES R :
+#   1 position  → fermée au TP1 : SL = -1R, TP1 = +1R
+#   3 positions → la 1re fermée au TP1, la 2e au TP2, la 3e au TP3 ; les positions restantes suivent le SL du bot
+#                 (break-even après TP1, niveau du TP1 après TP2)
+#                 SL = -3R · TP1 puis BE = +1R · TP2 puis SL au TP1 = 1+2+1 = +4R · TP3 = 1+2+3 = +6R
+PRIS_LABEL = {0: "❌ No trade", 1: "1️⃣ 1 position", 3: "3️⃣ 3 positions"}
+PRIS_TXT = {0: "no trade", 1: "1 position", 3: "3 positions"}
+
+
+def pris_keyboard(tid, choice=None):
+    """Boutons sous un trade ; le choix déjà fait est coché ✅ (tu peux encore changer d'avis)."""
+    return {"inline_keyboard": [[{"text": ("✅ " if n == choice else "") + PRIS_LABEL[n], "callback_data": f"p|{n}|{tid}"}
+                                 for n in PRIS_LABEL]]}
+
+
+def r_positions(t, kind, n, cfg):
+    """R de TON trade avec `n` positions égales (chacune risque 1R) : la k-ième se ferme au TPk, sinon au SL du moment.
+    `kind` = None tant que le trade est en cours : on compte alors seulement les positions déjà fermées."""
+    if n <= 0:
+        return 0.0
+    levels = [cfg["tp1_r"], cfg["tp2_r"], cfg["tp3_r"]]
+    hits = [bool(t.get("hit1")), bool(t.get("hit2")), kind == "tp3"]
+    if kind is None:
+        return float(sum(levels[k] for k in range(min(n, 3)) if hits[k]))
+    out_r = t["stop_r"] if kind in ("stop", "be", "trail") else levels[1] if kind == "tp2" else levels[2]
+    return float(sum(levels[k] if k < 3 and hits[k] else out_r for k in range(n)))
+
+
+def pris_line(t, kind, n, cfg):
+    """Ligne « ton résultat » ajoutée aux messages TP/SL quand tu as dit comment tu as pris le trade."""
+    if n == 0:
+        return "🙅 Tu n'as pas pris ce trade : 0R pour toi."
+    r = r_positions(t, kind, n, cfg)
+    if kind is not None:
+        return f"👤 *Ton résultat ({PRIS_TXT[n]}) : {rtxt(r)}*"
+    left = n - sum(1 for k in range(min(n, 3)) if [t.get("hit1"), t.get("hit2"), False][k])
+    return (f"👤 Tes positions : {rtxt(r)} encaissés"
+            + (f", {left} position{'s' if left > 1 else ''} en cours" if left else " · trade terminé pour toi"))
+
+
+def tg_call(method, params):
+    """Appel simple à l'API Telegram (réponse aux boutons, mise à jour des boutons). Les erreurs sont ignorées."""
+    token = (os.getenv("TELEGRAM_TOKEN") or "").strip()
+    if not token:
+        return
+    try:
+        req = urllib.request.Request(f"https://api.telegram.org/bot{token}/{method}", data=urllib.parse.urlencode(params).encode())
+        urllib.request.urlopen(req, timeout=20).close()
+    except Exception as e:  # noqa: BLE001
+        print(f"Telegram {method} : {e}")
+
+
+def record_pris(state, cfg, tid, n, msg):
+    """Enregistre ta réponse à un bouton ; si le trade est déjà fini, envoie tout de suite ton résultat."""
+    old = state.setdefault("pris", {}).get(tid)
+    state["pris"][tid] = n
+    chat = msg.get("chat", {}).get("id")
+    if msg.get("message_id") and old != n:
+        tg_call("editMessageReplyMarkup", {"chat_id": chat, "message_id": msg["message_id"],
+                                            "reply_markup": json.dumps(pris_keyboard(tid, n))})
+    done = [j for j in state.get("journal", []) if j.get("tid") == tid]
+    name = tid.split("|")
+    ref = f"{name[0]} · {METHOD_LABEL.get(name[1], 'Confluence Pro') if len(name) == 3 else 'Confluence Pro'} du {hhmm(pd.Timestamp(name[-1]))}"
+    if done and old != n:
+        r = done[-1].get(f"r{n}", 0.0) if n else 0.0
+        send(f"📝 Noté : *{PRIS_TXT[n]}* sur le trade {ref} (déjà terminé) → *{rtxt(r)}* pour toi.")
+    elif old != n:
+        print(f"Trade {tid} : {PRIS_LABEL[n]}")
 
 
 
@@ -2019,6 +2094,7 @@ def send_photo(png, caption=""):
 def review_signal(df, x, t, tf, cfg, source, state, events=()):
     """Décide si un signal est envoyé. Retourne la décision."""
     last = df.index[-1]
+    kb = pris_keyboard(tid_of(tf, method_of(t), t["opened"]))  # boutons No trade / 1 position / 3 positions
 
     # stop journalier : seulement sur les trades réellement envoyés
     if cfg.get("daily_stop", True):
@@ -2057,7 +2133,7 @@ def review_signal(df, x, t, tf, cfg, source, state, events=()):
         if why:
             print(f"{tf} : signal bloqué, {why}")
             if show:
-                send(format_signal(t, tf, cfg, status=f"🚫 *NON VALIDÉ* · {why}"))
+                send(format_signal(t, tf, cfg, status=f"🚫 *NON VALIDÉ* · {why}"), buttons=kb)
             return "NEWS" if show else "VOTE"
 
     # Risk Manager : un trade qui dépasse tes limites n'est jamais envoyé
@@ -2065,7 +2141,7 @@ def review_signal(df, x, t, tf, cfg, source, state, events=()):
     if not passed:
         print(f"{tf} : signal bloqué par le contrôle du risque\n{risk_txt.replace('*', '')}")
         if show:
-            send(format_signal(t, tf, cfg, status=f"🚫 *NON VALIDÉ* · contrôle du risque : {risk_txt}"))
+            send(format_signal(t, tf, cfg, status=f"🚫 *NON VALIDÉ* · contrôle du risque : {risk_txt}"), buttons=kb)
         return "RISQUE" if show else "VOTE"
 
     # Time Machine : rejoue le trade avant de le prendre
@@ -2080,7 +2156,7 @@ def review_signal(df, x, t, tf, cfg, source, state, events=()):
                 print(f"{tf} : signal écarté par la Time Machine (TP1 avant SL {mc['tp1'] * 100:.0f} % < {min_tp1} %)")
                 if show:
                     send(format_signal(t, tf, cfg, status=f"🚫 *NON VALIDÉ* · Time Machine : TP1 avant SL "
-                                                          f"{mc['tp1'] * 100:.0f} % seulement"))
+                                                          f"{mc['tp1'] * 100:.0f} % seulement"), buttons=kb)
                 return "TM" if show else "VOTE"
         except Exception as e:  # noqa: BLE001
             print(f"{tf} : Time Machine impossible ({e})")
@@ -2089,7 +2165,7 @@ def review_signal(df, x, t, tf, cfg, source, state, events=()):
     png = chart_png(df, x, t, tf, cfg)
     if not cfg.get("ai_review", True):
         send_photo(png, f"Signal {sig_name(t, tf)}")
-        send(base_msg)
+        send(base_msg, buttons=kb)
         return "SANS_IA"
 
     streak = losing_streak(state)
@@ -2100,7 +2176,7 @@ def review_signal(df, x, t, tf, cfg, source, state, events=()):
             return "VOTE"  # sans la note de Claude, une stratégie seule ne suffit pas
         if cfg.get("if_ai_fails", "send") == "send" and size_ok(t, cfg):
             send_photo(png, f"Signal {sig_name(t, tf)}")
-            send(format_signal(t, tf, cfg, note="⚠️ Analyse Claude indisponible : vérifie le graphique toi-même."))
+            send(format_signal(t, tf, cfg, note="⚠️ Analyse Claude indisponible : vérifie le graphique toi-même."), buttons=kb)
             return "SANS_IA"
         return "ERREUR_IA"
 
@@ -2134,7 +2210,7 @@ def review_signal(df, x, t, tf, cfg, source, state, events=()):
             head = "⚡ *NEWS TRADE* · " + head
         if solo:
             head += f"\n☝️ Signal isolé : seulement {sum(v)}/5 stratégies d'accord, envoyé pour la qualité de l'analyse"
-        send(format_signal(t, tf, cfg, verdict, note=extra, status=head))
+        send(format_signal(t, tf, cfg, verdict, note=extra, status=head), buttons=kb)
     return dec
 
 
@@ -2200,13 +2276,44 @@ def weekly_report(state, cfg, week):
     return "\n".join(lines)
 
 
+def my_r_report(state, cfg, week, head=True):
+    """Tes R réels : seulement les trades où tu as répondu 1 position ou 3 positions (No trade = 0R, compté à part)."""
+    pris = state.get("pris", {})
+    js = [j for j in state.get("journal", []) if j["week"] == week and j.get("tid") in pris]
+    risk_usd = cfg["account_size"] * cfg["risk_percent"] / 100
+    lines = [f"👤 *Tes R — semaine {week}*" if head else "\n━━━━━━━━━━\n👤 *Tes trades réellement pris*"]
+    taken = [(j, pris[j["tid"]]) for j in js if pris[j["tid"]] in (1, 3)]
+    skipped = [j for j in js if pris[j["tid"]] == 0]
+    if not taken:
+        lines.append("Aucun trade pris (1 ou 3 positions) et terminé cette semaine.")
+    else:
+        rs = [j.get(f"r{n}", 0.0) for j, n in taken]
+        g, p = sum(r for r in rs if r > 1e-4), sum(r for r in rs if r < -1e-4)
+        win = sum(1 for r in rs if r > 1e-4)
+        for n in (1, 3):
+            rn = [j.get(f"r{n}", 0.0) for j, k in taken if k == n]
+            if rn:
+                lines.append(f"{PRIS_LABEL[n]} : {len(rn)} trade{'s' if len(rn) > 1 else ''} · net *{sum(rn):+.2f}R*")
+        lines += [f"Total : {len(taken)} trade{'s' if len(taken) > 1 else ''} · réussite {win / len(taken) * 100:.0f} %",
+                  f"R gagnés : *{g:+.2f}R* · R perdus : *{p:.2f}R*",
+                  f"Net : *{g + p:+.2f}R*  ≈ {(g + p) * risk_usd:+.2f} $ (à {risk_usd:.0f} $ par R)"]
+    if skipped:
+        miss = sum(j.get("r1", 0.0) for j in skipped)
+        lines.append(f"❌ No trade : {len(skipped)} · avec 1 position ils auraient fait {miss:+.2f}R")
+    sent = {j["tid"] for j in state.get("journal", []) if j["week"] == week and j.get("tid") and followed(j.get("dec"), cfg)}
+    nr = len(sent - set(pris))
+    if nr:
+        lines.append(f"❔ {nr} trade{'s' if nr > 1 else ''} terminé{'s' if nr > 1 else ''} sans réponse aux boutons")
+    return "\n".join(lines)
+
+
 def maybe_weekly_report(state, cfg, force=False):
     now = pd.Timestamp.now(tz="UTC")
     ny = now.tz_convert(NY)
     after_close = (ny.day_of_week == 4 and ny.hour >= 17) or ny.day_of_week == 5 or (ny.day_of_week == 6 and ny.hour < 18)
     week = week_id(now)
     if force or (cfg.get("weekly_report", True) and after_close and state.get("last_report") != week):
-        send(weekly_report(state, cfg, week))
+        send(weekly_report(state, cfg, week) + "\n" + my_r_report(state, cfg, week, head=False))
         if not force:
             state["last_report"] = week
 
@@ -2232,6 +2339,7 @@ def save_state(state):
     state["decisions"] = {k: state["decisions"][k] for k in keep}
     state["notes"] = {k: v for k, v in state.get("notes", {}).items() if k in state["decisions"]}
     state["calage_trades"] = {k: v for k, v in state.get("calage_trades", {}).items() if k in state["decisions"]}
+    state["pris"] = {k: v for k, v in state.get("pris", {}).items() if k.split("|")[-1] >= cutoff}
     with open(STATE_FILE, "w") as f:
         json.dump(state, f, indent=1)
 
@@ -2268,14 +2376,16 @@ def followup(ev, tid, dec, tf, cfg, source, state):
     return msg
 
 
-def journal_exit(state, cfg, e, tf, method, dec):
-    """Enregistre la sortie d'un trade (envoyé ou écarté) et prévient si le stop journalier est atteint."""
+def journal_exit(state, cfg, e, tf, method, dec, tid=None):
+    """Enregistre la sortie d'un trade (envoyé ou écarté) et prévient si le stop journalier est atteint.
+    `r1` / `r3` = ton résultat si tu l'as pris avec 1 ou 3 positions (bouton répondu avant ou après la fin)."""
     tr = e["trade"]
     if dec in SENT_DECISIONS or dec in FILTERED_DECISIONS:
         state["journal"].append(
             dict(t=e["time"].isoformat(), week=week_id(e["time"]), tf=tf, dir=tr["dir"], method=method,
                  r=round(tr["realized"], 4), kind=e["kind"], ok=dec in SENT_DECISIONS, dec=dec,
-                 nv=sum(tr["votes"]) if tr.get("votes") else None, news=bool(tr.get("news")))
+                 nv=sum(tr["votes"]) if tr.get("votes") else None, news=bool(tr.get("news")),
+                 tid=tid, r1=r_positions(tr, e["kind"], 1, cfg), r3=r_positions(tr, e["kind"], 3, cfg))
         )
     if dec in SENT_DECISIONS and cfg.get("daily_stop", True):
         day = ny_day(pd.DatetimeIndex([e["time"]]))[0]
@@ -2319,9 +2429,16 @@ def follow_trades(df5, cfg, state, source):
                 if e["type"] in ("tp1", "tp2") and closed:
                     continue
                 if followed(dec, cfg):
-                    send(followup(e, tid, dec, tf, cfg, source, state))
+                    msg, kb = followup(e, tid, dec, tf, cfg, source, state), None
+                    n = state.get("pris", {}).get(tid)
+                    if n is not None and e["type"] in ("tp1", "tp2", "exit"):
+                        msg += "\n" + pris_line(e["trade"], e.get("kind") if e["type"] == "exit" else None, n, cfg)
+                    elif n is None and e["type"] == "exit":
+                        msg += "\n👇 Tu l'as pris ? Réponds pour compter tes R :"
+                        kb = pris_keyboard(tid)
+                    send(msg, buttons=kb)
                 if e["type"] == "exit":
-                    journal_exit(state, cfg, e, tf, method, dec)
+                    journal_exit(state, cfg, e, tf, method, dec, tid)
             if not live:
                 st["checked"] = ts.isoformat()
             elif evs:  # vu en direct : la bougie en cours ne doit pas être relue avec le SL déplacé
@@ -2836,7 +2953,7 @@ def run_carnet(cfg, state, cadre=None):
     add_followed(state, tf, t, dec, t["opened"])
 
 
-BOT_VERSION = "3.3-livres"
+BOT_VERSION = "3.4-pris"
 
 
 def load_cadre(cfg):
@@ -2869,11 +2986,11 @@ def run_once(cfg, state):
             migrate_open_trades(cfg, state)
             state["last"] = {}  # nouvelle source de prix : on repart des bougies à venir, sans renvoyer le passé
         send(
-            "🆕 *Bot XAUUSD mis à jour (v3.3)*\n"
-            "• 📚 Claude note maintenant chaque trade avec la grille des grands livres : Murphy, Elder, Livermore, Nison, Aziz, Schwager, Douglas, Hougaard\n"
-            "• 🕯️ Lecture des bougies japonaises et de la structure (sommets/creux) envoyée à l'analyse\n"
-            "• 🧘 Après 2 pertes d'affilée, il faut 10/10 pour « à prendre » (pas de trade de revanche)\n"
-            "• Chaque signal affiche la leçon du livre qui compte le plus (📚)\n"
+            "🆕 *Bot XAUUSD mis à jour (v3.4)*\n"
+            "• 👤 Sous chaque trade : ❌ No trade · 1️⃣ 1 position · 3️⃣ 3 positions. Réponds quand tu veux, même après la fin du trade\n"
+            "• 1 position : SL = -1R, TP1 = +1R\n"
+            "• 3 positions (TP1, TP2, TP3) : SL = -3R · TP1 puis BE = +1R · TP2 puis SL au TP1 = +4R · TP3 = +6R\n"
+            "• Chaque message TP/SL affiche TON résultat ; /r donne tes R de la semaine, aussi dans le bilan du vendredi\n"
         )
         print(official_figures() or "Chiffres officiels : non disponibles")
     state["version"] = BOT_VERSION
@@ -3120,7 +3237,7 @@ HELP = ("🤖 *Commandes du bot XAUUSD*\n"
         "/test : vérifie toutes les fonctionnalités (prix, stratégies, Time Machine, risque, annonces, Claude)\n"
         "/matin : récapitulatif du jour (sens, Asie, niveaux, news, scénarios)\n"
         "/plan : refait l'analyse du soir maintenant\n"
-        "/bilan : bilan de la semaine en cours\n"
+        "/bilan : bilan de la semaine en cours\n"        "/r : tes R de la semaine (trades que tu as pris : 1 ou 3 positions)\n"
         "/aide : cette liste\n"
         "Le bot se lance toutes les 5 minutes : la réponse arrive dans les 5 minutes.")
 
@@ -3133,7 +3250,7 @@ def check_commands(cfg, state):
         return
     try:
         q = urllib.parse.urlencode({"offset": state.get("tg_offset", 0), "timeout": 0,
-                                    "allowed_updates": json.dumps(["message"])})
+                                    "allowed_updates": json.dumps(["message", "callback_query"])})
         with urllib.request.urlopen(f"https://api.telegram.org/bot{token}/getUpdates?{q}", timeout=30) as r:
             updates = json.loads(r.read().decode()).get("result", [])
     except Exception as e:  # noqa: BLE001
@@ -3143,6 +3260,14 @@ def check_commands(cfg, state):
     todo = []
     for u in updates:
         state["tg_offset"] = u["update_id"] + 1
+        cq = u.get("callback_query")
+        if cq:  # bouton No trade / 1 position / 3 positions (pas de limite d'âge : tu peux répondre plus tard)
+            cm = cq.get("message") or {}
+            parts = (cq.get("data") or "").split("|", 2)
+            if str(cm.get("chat", {}).get("id")) == chat and len(parts) == 3 and parts[0] == "p" and parts[1] in ("0", "1", "3"):
+                tg_call("answerCallbackQuery", {"callback_query_id": cq["id"], "text": "Noté : " + PRIS_TXT[int(parts[1])]})
+                record_pris(state, cfg, parts[2], int(parts[1]), cm)
+            continue
         m = u.get("message") or {}
         if str(m.get("chat", {}).get("id")) != chat:
             continue  # seulement toi : les autres chats sont ignorés
@@ -3153,6 +3278,8 @@ def check_commands(cfg, state):
             todo.append("test")
         elif cmd in ("/bilan", "bilan"):
             todo.append("bilan")
+        elif cmd in ("/r", "/mesr", "mesr", "/pris"):
+            todo.append("mesr")
         elif cmd in ("/matin", "matin"):
             todo.append("matin")
         elif cmd in ("/plan", "plan"):
@@ -3165,6 +3292,8 @@ def check_commands(cfg, state):
             run_test(cfg, state)
         elif c == "bilan":
             maybe_weekly_report(state, cfg, force=True)
+        elif c == "mesr":
+            send(my_r_report(state, cfg, week_id(pd.Timestamp.now(tz="UTC"))))
         elif c in ("plan", "matin"):
             try:
                 (evening_analysis if c == "plan" else morning_note)(load_cadre(cfg)[1], cfg, state, force=True)
