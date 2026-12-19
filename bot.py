@@ -1978,7 +1978,7 @@ Le signal vient d'une de ces six méthodes (indiquée dans le message) ; juge-le
 - Order block (SMC) : vérifie que la cassure de structure (BOS/CHoCH) est nette, que l'impulsion a laissé un FVG, que le bloc est frais (1er retour), que le prix est en zone discount pour un achat (premium pour une vente) et qu'aucune liquidité évidente (égaux hauts/bas) ne reste à prendre juste derrière le SL.
 - ICT : vérifie que la liquidité prise est évidente (plus haut/bas de la veille ou du range Asie de préférence), que la mèche du sweep est franche et rejetée, que le MSS se fait avec un vrai déplacement (grandes bougies) et laisse un FVG net, que l'entrée est en zone premium pour une vente (discount pour un achat) et pendant une killzone, et qu'il reste de la liquidité opposée à viser pour les TP.
 - Carnet d'ordre : vérifie que le mur est proche, que le prix le respecte (absorption) et que le delta confirme ; rappelle-toi que les murs peuvent être retirés (spoofing) et que le carnet de PAXG (or tokenisé sur Kraken) est moins profond que le vrai marché de l'or : la structure du graphique doit aller dans le même sens.
-Tu reçois le graphique, l'analyse du soir (le plan préparé la veille : un trade qui le contredit doit avoir une très bonne raison), les niveaux clés avec leur distance en R, les indicateurs, les annonces, les titres de presse récents sur l'or, le résultat de la « Time Machine » (simulation Monte Carlo des prochaines heures et historique des signaux passés) et les 40 dernières bougies.
+Tu reçois (parfois) le graphique, l'analyse du soir (le plan préparé la veille : un trade qui le contredit doit avoir une très bonne raison), les niveaux clés avec leur distance en R, les indicateurs, les annonces, les titres de presse récents sur l'or, le résultat de la « Time Machine » (simulation Monte Carlo des prochaines heures et historique des signaux passés) et les 40 dernières bougies.
 Les titres de presse sont des pistes, pas des faits : ne t'appuie pas sur un titre seul. La Time Machine est une simulation, pas une prédiction : utilise-la comme un contrôle de réalité (si le SL sort plus souvent que le TP1, sois plus exigeant).
 Donne une NOTE de 1 à 10 à la QUALITÉ DU TRADE proposé (pas à ta certitude) : un mauvais trade dont tu es sûr qu'il est mauvais a une note basse.
 - 10 : configuration exceptionnelle, tout est aligné (tendance, niveau, déclencheur, volume, session), champ libre d'au moins 2R, aucune objection.
@@ -2006,13 +2006,13 @@ f"Entrée {px(t['entry'])} · SL {px(t['sl0'])} (risque {t['risk']:.2f} $ = 1R) 
         f"Contexte de marché :\n{context}"
     )
     content = []
-    if png:
+    if png and cfg.get("ai_send_chart", False):  # image coûteuse en tokens ; les bougies et niveaux sont déjà en texte
         import base64
 
         content.append({"type": "image", "source": {"type": "base64", "media_type": "image/png",
                                                      "data": base64.b64encode(png).decode()}})
     content.append({"type": "text", "text": trade_txt})
-    verdict, err = call_claude(cfg, SYSTEM_PROMPT, content, 1500, need="note")
+    verdict, err = call_claude(cfg, SYSTEM_PROMPT, content, cfg.get("ai_max_tokens", 600), need="note")
     if verdict is None:
         return None, err
     note = int(round(float(verdict["note"])))
@@ -2028,7 +2028,9 @@ def call_claude(cfg, system, content, max_tokens, need):
     key = (os.getenv("ANTHROPIC_API_KEY") or "").strip()
     if not key:
         return None, "clé ANTHROPIC_API_KEY absente"
-    body = json.dumps({"model": cfg.get("ai_model", "claude-sonnet-5-5"), "max_tokens": max_tokens, "system": system,
+    # prompt système mis en cache : relu à ~5 % du prix tant qu'il revient dans les 5 minutes
+    sys_blocks = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
+    body = json.dumps({"model": cfg.get("ai_model", "claude-sonnet-5-5"), "max_tokens": max_tokens, "system": sys_blocks,
                        "messages": [{"role": "user", "content": content}]}).encode()
     req = urllib.request.Request(
         "https://api.anthropic.com/v1/messages", data=body,

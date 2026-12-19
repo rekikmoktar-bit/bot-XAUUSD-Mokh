@@ -102,5 +102,7 @@
   "ict_confirm_bars": 3,
   "ict_disp_atr": 2.0,
   "tilt_losses": 2,
-  "tilt_extra_note": 1
+  "tilt_extra_note": 1,
+  "ai_send_chart": false,
+  "ai_max_tokens": 600
 }
