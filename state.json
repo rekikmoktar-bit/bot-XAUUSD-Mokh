@@ -1904,22 +1904,21 @@
  "cadre_ko": 0,
  "plan": {
   "biais": "vente",
-  "resume": "L'or est \u00e0 3 671,73 $, pr\u00e8s du bas de l'Asie (3 670,43), et les strat\u00e9gies privil\u00e9gient la VENTE (D1, H4 et momentum 60 jours baissiers). Hier soir l'analyse \u00e9tait neutre avec un prix \u00e0 3 713,62 : la nuit a fait baisser l'or d'environ 42 $ et H1 est pass\u00e9e d'haussi\u00e8re \u00e0 neutre, ce qui fait basculer le biais vers la vente. Le calme de la tendance (ADX 18) incite \u00e0 la prudence ; l'annonce de 16h (Michigan) peut faire bouger l'or, et un titre de presse parle de paris sur une hausse des taux de la Fed qui p\u00e8sent sur le m\u00e9tal.",
-  "achat": "Achat contre-tendance, seulement apr\u00e8s une cl\u00f4ture H1 au-dessus de 3 725,62, puis un retour qui tient ce niveau ; premier objectif 3 747,42 (haut des 5 derni\u00e8res s\u00e9ances, stops probables au-dessus).",
-  "vente": "Vente apr\u00e8s une cl\u00f4ture H1 sous 3 669,92 (bas de l'Asie cass\u00e9), objectif 3 652,42 puis 3 614,02 ; ou si le prix rejette la zone 3 718,52-3 725,62 (m\u00e8che au-dessus puis cl\u00f4ture H1 sous 3 710).",
+  "resume": "Les 4 tendances (D1, momentum 60 jours, H4, H1) sont baissi\u00e8res, donc le biais est \u00e0 la vente, mais l'ADX 1h \u00e0 18 indique une tendance faible et le prix est coinc\u00e9 entre 3 628 et 3 711. Les fonds restent tr\u00e8s acheteurs (+106 910 contrats, quasi inchang\u00e9), et aucune annonce USD n'est pr\u00e9vue demain : le march\u00e9 risque de rester sans direction nette.",
+  "achat": "Achat seulement en contre-tendance et avec prudence : cl\u00f4ture H1 au-dessus de 3 711.18 (haut de la s\u00e9ance), puis maintien au-dessus de 3 718.98 pour viser 3 747.88. Un simple rebond sur 3 628.48 ne suffit pas.",
+  "vente": "Option 1 : cl\u00f4ture H1 sous 3 628.48 (bas de s\u00e9ance), cible 3 614.48 puis 3 600. Option 2 : rejet de la zone 3 663\u20133 671 (sommet H1 3 663.48, creux H1 3 670.38) avec une cl\u00f4ture H1 sous 3 652.88. Stop au-dessus du dernier sommet H1.",
   "niveaux": [
-   "3 747.42 : haut des 5 derni\u00e8res s\u00e9ances, stops probables au-dessus",
-   "3 725.62 : sommet H1 r\u00e9cent, r\u00e9sistance cl\u00e9",
-   "3 718.52 : haut de la s\u00e9ance en cours",
-   "3 700 : chiffre rond, proche du haut pr\u00e9c\u00e9dent 3 704.42, stops group\u00e9s",
-   "3 652.42 : bas de la s\u00e9ance en cours, proche du bas H4 3 652.4",
-   "3 614.02 : bas des 5 derni\u00e8res s\u00e9ances, support majeur"
+   "3 600 : chiffre rond, ordres stop probables sous 3 614.48",
+   "3 614.48 : plus bas des 5 derni\u00e8res s\u00e9ances",
+   "3 628.48 : bas de la s\u00e9ance en cours, support \u00e9vident",
+   "3 652.88 / 3 663.48 : bas de la s\u00e9ance pr\u00e9c\u00e9dente et sommet H1 r\u00e9cent, zone pivot autour du prix",
+   "3 695.98\u20133 718.98 : cl\u00f4ture pr\u00e9c\u00e9dente, 3 700 rond et haut de la s\u00e9ance pr\u00e9c\u00e9dente, r\u00e9sistance"
   ],
-  "eviter": "Ne pas trader pendant l'Asie, ni au milieu de la zone 3 700-3 718 sans cl\u00f4ture H1 claire, ni juste avant et pendant les annonces de 16h ; attendre Londres puis New York.",
-  "lecons": "Sur 24 h, l'\u00e9chantillon est trop petit pour conclure : 5 trades gagnants contre 6 perdants, avec des gains surtout sur le 5m et en mode silencieux, et des pertes surtout sur le 15m. Sur 30 jours la plupart des strat\u00e9gies sont n\u00e9gatives, donc prudence et attendre une confirmation de cl\u00f4ture.",
-  "fait": "2026-12-17",
-  "votes": "Tendance D1 baissi\u00e8re \u00b7 momentum 60 jours n\u00e9gatif \u00b7 H4 baissi\u00e8re \u00b7 H1 neutre",
-  "quand": "18/12 08:01"
+  "eviter": "\u00c9viter l'ouverture du dimanche soir et la nuit (liquidit\u00e9 faible, faux mouvements) : attendre Londres (vers 9h Paris) et New York. \u00c9viter aussi le milieu de zone 3 652\u20133 665 et toute entr\u00e9e sans cl\u00f4ture H1 de confirmation, car l'ADX \u00e0 18 favorise les faux signaux.",
+  "lecons": "Aucun trade cl\u00f4tur\u00e9 ces derni\u00e8res 24 h, donc rien \u00e0 comparer aujourd'hui ; sur 30 jours, les strat\u00e9gies 5m perdent (Confluence Pro 5m -6.36R sur 46 trades, Order block 5m -3.99R sur 24) alors que Confluence Pro 15m est l\u00e9g\u00e8rement positive (+0.30R sur 20), et les s\u00e9ries \u00ab silencieuses \u00bb sont trop petites pour conclure.",
+  "fait": "2026-12-20",
+  "votes": "Tendance D1 baissi\u00e8re \u00b7 momentum 60 jours n\u00e9gatif \u00b7 H4 baissi\u00e8re \u00b7 H1 baissi\u00e8re",
+  "quand": "20/12 21:31"
  },
  "plan_essais": 0,
  "matin": "2026-12-18",
