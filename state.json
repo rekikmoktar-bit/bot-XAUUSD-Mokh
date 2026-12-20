@@ -1,6 +1,6 @@
 {
  "last": {
-  "5m|ob": "2026-12-18T21:55:00+00:00",
+  "5m|ob": "2026-12-20T23:00:00+00:00",
   "15m": "2026-12-18T21:45:00+00:00",
   "15m|ob": "2026-12-18T21:45:00+00:00",
   "15m|ict": "2026-12-18T21:45:00+00:00",
@@ -1401,6 +1401,38 @@
    "tid": "15m|ob|2026-12-18T16:30:00+00:00",
    "r1": -1.0,
    "r3": -3.0
+  },
+  {
+   "t": "2026-12-20T23:00:00+00:00",
+   "week": "2026-S52",
+   "tf": "5m",
+   "dir": -1,
+   "method": "carnet",
+   "r": -1.0,
+   "kind": "stop",
+   "ok": false,
+   "dec": "RISQUE",
+   "nv": 4,
+   "news": false,
+   "tid": "5m|carnet|2026-12-18T21:20:00+00:00",
+   "r1": -1.0,
+   "r3": -3.0
+  },
+  {
+   "t": "2026-12-20T23:00:00+00:00",
+   "week": "2026-S52",
+   "tf": "15m",
+   "dir": -1,
+   "method": "ob",
+   "r": -1.0,
+   "kind": "stop",
+   "ok": false,
+   "dec": "RISQUE",
+   "nv": 5,
+   "news": false,
+   "tid": "15m|ob|2026-12-18T21:15:00+00:00",
+   "r1": -1.0,
+   "r3": -3.0
   }
  ],
  "last_report": "2026-S51",
@@ -1544,10 +1576,6 @@
  },
  "calage": [
   [
-   1797627961,
-   23.92
-  ],
-  [
    1797628281,
    23.6
   ],
@@ -1590,6 +1618,10 @@
   [
    1797631292,
    24.38
+  ],
+  [
+   1797807953,
+   24.39
   ]
  ],
  "calage_trades": {
@@ -1653,10 +1685,6 @@
  },
  "calage_hl": [
   [
-   1797627961,
-   0.21
-  ],
-  [
    1797628281,
    -0.94
   ],
@@ -1699,13 +1727,17 @@
   [
    1797631292,
    -0.42
+  ],
+  [
+   1797807953,
+   -2.31
   ]
  ],
  "suivis": {
   "1h|tendance|2026-12-17T21:00:00+00:00": {
    "tf": "1h",
    "dec": "EVITER",
-   "checked": "2026-12-18T21:55:00+00:00",
+   "checked": "2026-12-20T23:00:00+00:00",
    "trade": {
     "dir": -1,
     "entry": 3694.485,
@@ -1745,7 +1777,7 @@
   "15m|2026-12-18T17:30:00+00:00": {
    "tf": "15m",
    "dec": "VOTE",
-   "checked": "2026-12-18T21:55:00+00:00",
+   "checked": "2026-12-20T23:00:00+00:00",
    "trade": {
     "dir": 1,
     "entry": 3656.09,
@@ -1784,7 +1816,7 @@
   "15m|2026-12-18T19:15:00+00:00": {
    "tf": "15m",
    "dec": "EVITER",
-   "checked": "2026-12-18T21:55:00+00:00",
+   "checked": "2026-12-20T23:00:00+00:00",
    "trade": {
     "dir": -1,
     "entry": 3650.09,
@@ -1818,86 +1850,6 @@
      true,
      false
     ]
-   }
-  },
-  "5m|carnet|2026-12-18T21:20:00+00:00": {
-   "tf": "5m",
-   "dec": "RISQUE",
-   "checked": "2026-12-18T21:55:00+00:00",
-   "trade": {
-    "dir": -1,
-    "entry": 3652.255,
-    "stop": 3660.0962412308754,
-    "sl0": 3660.0962412308754,
-    "risk": 7.841241230875312,
-    "tp1": 3644.413758769125,
-    "tp2": 3636.5725175382495,
-    "tp3": 3628.731276307374,
-    "hit1": false,
-    "hit2": false,
-    "remaining": 1.0,
-    "realized": 0.0,
-    "stop_r": -1.0,
-    "has_tp3": true,
-    "opened": "2026-12-18T21:20:00+00:00",
-    "method": "carnet",
-    "score": 5,
-    "checks": [
-     true,
-     true,
-     true,
-     true,
-     true
-    ],
-    "trigger": "Mur vendeur \u00e0 3 653.50\u20133 654.00 (3.7\u00d7 la taille moyenne)",
-    "detail": "Carnet Kraken PAXG/USD (3 lectures) : d\u00e9s\u00e9quilibre -24 % (acheteurs 19.4 oz / vendeurs 44.1 oz \u00e0 \u00b13.92 $) \u00b7 delta 15 min -0.31 oz sur 0.32 oz \u00e9chang\u00e9es \u00b7 spread 0.48 $ \u00b7 murs acheteurs : aucun \u00b7 murs vendeurs : 3 653.50 (3.7\u00d7)",
-    "votes": [
-     true,
-     true,
-     true,
-     true,
-     false
-    ]
-   }
-  },
-  "15m|ob|2026-12-18T21:15:00+00:00": {
-   "tf": "15m",
-   "dec": "RISQUE",
-   "checked": "2026-12-18T21:55:00+00:00",
-   "trade": {
-    "dir": -1,
-    "entry": 3651.56,
-    "stop": 3661.2759061562024,
-    "sl0": 3661.2759061562024,
-    "risk": 9.715906156202436,
-    "tp1": 3641.8440938437975,
-    "tp2": 3632.128187687595,
-    "tp3": 3622.4122815313926,
-    "hit1": false,
-    "hit2": false,
-    "remaining": 1.0,
-    "realized": 0.0,
-    "stop_r": -1.0,
-    "has_tp3": true,
-    "opened": "2026-12-18T21:15:00+00:00",
-    "method": "ob",
-    "votes": [
-     true,
-     true,
-     true,
-     true,
-     true
-    ],
-    "score": 3,
-    "trigger": "Order block CHoCH",
-    "checks": [
-     true,
-     false,
-     true,
-     false,
-     true
-    ],
-    "detail": "Order block 3 651.86 \u2013 3 656.26 (bougie du 18/12 21:00), retour de 61 % de l'impulsion, sans FVG"
    }
   }
  },
