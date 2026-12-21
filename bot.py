@@ -36,6 +36,7 @@ Secrets (variables d'environnement) : TELEGRAM_TOKEN, TELEGRAM_CHAT_ID, ANTHROPI
 Ce n'est pas un conseil financier. Testez avant de risquer de l'argent réel.
 """
 
+import hashlib
 import json
 import os
 import sys
@@ -916,7 +917,7 @@ def record_pris(state, cfg, tid, n, msg):
     ref = f"{name[0]} · {METHOD_LABEL.get(name[1], 'Confluence Pro') if len(name) == 3 else 'Confluence Pro'} du {hhmm(pd.Timestamp(name[-1]))}"
     if done and old != n:
         r = done[-1].get(f"r{n}", 0.0) if n else 0.0
-        send(f"📝 Noté : *{PRIS_TXT[n]}* sur le trade {ref} (déjà terminé) → *{rtxt(r)}* pour toi.")
+        print(f"Trade {ref} (déjà terminé) : {PRIS_LABEL[n]} → {rtxt(r)}")  # pas de message : le ✅ suffit
     elif old != n:
         print(f"Trade {tid} : {PRIS_LABEL[n]}")
 
@@ -3253,7 +3254,14 @@ def check_commands(cfg, state):
     try:
         q = urllib.parse.urlencode({"offset": state.get("tg_offset", 0), "timeout": 0,
                                     "allowed_updates": json.dumps(["message", "callback_query"])})
-        with urllib.request.urlopen(f"https://api.telegram.org/bot{token}/getUpdates?{q}", timeout=30) as r:
+        worker = (cfg.get("worker_url") or "").rstrip("/")
+        if worker:  # boutons rapides : Telegram envoie tout au Worker Cloudflare, on relève sa boîte
+            key = hashlib.sha256(f"lecture:{token}".encode()).hexdigest()
+            req = urllib.request.Request(f"{worker}/updates?{q}",
+                                         headers={"Authorization": f"Bearer {key}", "User-Agent": "bot-xauusd"})
+        else:
+            req = f"https://api.telegram.org/bot{token}/getUpdates?{q}"
+        with urllib.request.urlopen(req, timeout=30) as r:
             updates = json.loads(r.read().decode()).get("result", [])
     except Exception as e:  # noqa: BLE001
         print(f"Telegram : lecture des commandes impossible ({e})")
@@ -3267,7 +3275,8 @@ def check_commands(cfg, state):
             cm = cq.get("message") or {}
             parts = (cq.get("data") or "").split("|", 2)
             if str(cm.get("chat", {}).get("id")) == chat and len(parts) == 3 and parts[0] == "p" and parts[1] in ("0", "1", "3"):
-                tg_call("answerCallbackQuery", {"callback_query_id": cq["id"], "text": "Noté : " + PRIS_TXT[int(parts[1])]})
+                if not cfg.get("worker_url"):  # sinon le Worker a déjà répondu au clic
+                    tg_call("answerCallbackQuery", {"callback_query_id": cq["id"]})
                 record_pris(state, cfg, parts[2], int(parts[1]), cm)
             continue
         m = u.get("message") or {}

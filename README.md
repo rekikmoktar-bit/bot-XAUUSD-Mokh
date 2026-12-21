@@ -133,3 +133,14 @@ Tu dois maintenant avoir **3 secrets** : `TELEGRAM_TOKEN`, `TELEGRAM_CHAT_ID` et
 - **Prix.** Les prix viennent de Kraken PAXG/USD, ou de Binance XAUUSDT si Binance est accessible. Ils peuvent différer de quelques dollars de ton broker : fie-toi aux **distances en $**.
 - **Claude peut se tromper.** Regarde le bilan : si les signaux écartés auraient rapporté plus que les signaux validés plusieurs semaines de suite, baisse `"ai_take_min"` ou désactive l'analyse.
 - Ce n'est pas un conseil financier. Observe plusieurs semaines avant de trader en réel.
+
+## Boutons rapides (facultatif, Cloudflare gratuit)
+
+Sans cela, un clic sur un bouton n'est lu qu'au passage suivant du bot. Avec, le ✅ s'affiche tout de suite.
+
+1. Crée un compte sur cloudflare.com, puis ouvre **Workers & Pages** une fois pour choisir ton adresse `workers.dev`.
+2. Crée un jeton API avec le modèle **Edit Cloudflare Workers** et note ton **Account ID**.
+3. Sur GitHub : **Settings → Secrets and variables → Actions**, ajoute `CLOUDFLARE_API_TOKEN` et `CLOUDFLARE_ACCOUNT_ID`.
+4. **Actions → Boutons rapides → Run workflow** (`installer`).
+
+Pour revenir en arrière : même workflow avec `desactiver`.
