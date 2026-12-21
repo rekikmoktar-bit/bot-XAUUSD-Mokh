@@ -1,4 +1,5 @@
 {
+  "worker_url": "https://boutons-bot-xauusd.rekikmoktar.workers.dev",
   "symbol_name": "XAUUSD",
   "data_source": "hyperliquid",
   "timeframes": [
