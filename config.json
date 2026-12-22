@@ -1,4 +1,5 @@
 {
+  "worker_url": "https://boutons-bot-xauusd.rekikmoktar.workers.dev",
   "symbol_name": "XAUUSD",
   "data_source": "hyperliquid",
   "timeframes": [
@@ -103,14 +104,18 @@
   "ict_disp_atr": 2.0,
   "tilt_losses": 2,
   "tilt_extra_note": 1,
+  "ai_send_chart": false,
+  "ai_max_tokens": 600,
   "demo": {
-    "actif": false,
+    "actif": true,
     "execution_auto": true,
     "auto_niveaux": ["PRENDRE"],
+    "auto_votes": 5,
     "bouton_execution": true,
     "positions": 3,
-    "risque_pourcent_par_position": 1.0,
-    "max_lots_par_position": 5.0,
+    "lot_par_palier": 0.01,
+    "palier_usd": 2000,
+    "max_lots_par_position": 10.0,
     "symbole": "XAUUSD",
     "region": "london",
     "ecart_max_r": 0.5,

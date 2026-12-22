@@ -1,0 +1,82 @@
+name: Boutons rapides
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "installer, ou desactiver (retour à la lecture toutes les 5 minutes)"
+        type: choice
+        options: [installer, desactiver]
+        default: installer
+
+permissions:
+  contents: write
+
+concurrency:
+  group: bot-xauusd          # jamais en même temps que le bot
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+      TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Installer le Worker Cloudflare
+        if: inputs.action == 'installer'
+        working-directory: cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -o pipefail
+          npx --yes wrangler@4 deploy | tee deploy.log
+          jq -n '{TELEGRAM_TOKEN: (env.TELEGRAM_TOKEN|gsub("\\s";"")), TELEGRAM_CHAT_ID: (env.TELEGRAM_CHAT_ID|gsub("\\s";""))}' \
+            | npx --yes wrangler@4 secret bulk
+          URL=$(grep -oE 'https://[a-z0-9.-]+\.workers\.dev' deploy.log | head -1)
+          [ -n "$URL" ] || { echo "::error::Adresse workers.dev introuvable"; exit 1; }
+          echo "URL=$URL" >> "$GITHUB_ENV"
+
+      - name: Enregistrer l'adresse dans config.json
+        run: |
+          python3 - "${{ inputs.action }}" <<'PY'
+          import os, re, sys
+          s = open("config.json", encoding="utf-8").read()
+          s = re.sub(r'\n  "worker_url": "[^"]*",', "", s)
+          if sys.argv[1] == "installer":
+              s = s.replace("{", '{\n  "worker_url": "' + os.environ["URL"] + '",', 1)
+          open("config.json", "w", encoding="utf-8").write(s)
+          PY
+          git config user.name "bot-xauusd"
+          git config user.email "bot-xauusd@users.noreply.github.com"
+          git add config.json
+          git diff --cached --quiet && exit 0
+          git commit -m "boutons rapides : ${{ inputs.action }}"
+          git pull --rebase origin main && git push origin HEAD:main
+
+      - name: Brancher (ou débrancher) Telegram
+        run: |
+          python3 - "${{ inputs.action }}" <<'PY'
+          import hashlib, json, os, sys, time, urllib.request
+          token = os.environ["TELEGRAM_TOKEN"].strip()
+          if sys.argv[1] == "installer":
+              method, params = "setWebhook", {"url": os.environ["URL"] + "/telegram",
+                  "secret_token": hashlib.sha256(f"webhook:{token}".encode()).hexdigest(),
+                  "allowed_updates": ["message", "callback_query"]}
+          else:
+              method, params = "deleteWebhook", {}
+          time.sleep(15)   # le temps que les secrets du Worker soient actifs
+          req = urllib.request.Request(f"https://api.telegram.org/bot{token}/{method}",
+              data=json.dumps(params).encode(), headers={"content-type": "application/json"})
+          print(urllib.request.urlopen(req, timeout=30).read().decode())
+          PY

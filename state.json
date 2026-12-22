@@ -1,10 +1,10 @@
 {
  "last": {
-  "5m|ob": "2026-12-18T14:40:00+00:00",
-  "15m": "2026-12-18T14:30:00+00:00",
-  "15m|ob": "2026-12-18T14:30:00+00:00",
-  "15m|ict": "2026-12-18T14:30:00+00:00",
-  "1h|tendance": "2026-12-18T13:00:00+00:00"
+  "5m|ob": "2026-12-22T18:30:00+00:00",
+  "15m": "2026-12-22T18:15:00+00:00",
+  "15m|ob": "2026-12-22T18:15:00+00:00",
+  "15m|ict": "2026-12-22T18:15:00+00:00",
+  "1h|tendance": "2026-12-22T17:00:00+00:00"
  },
  "journal": [
   {
@@ -1353,9 +1353,441 @@
    "tid": "15m|2026-12-18T02:30:00+00:00",
    "r1": 1.0,
    "r3": 6.0
+  },
+  {
+   "t": "2026-12-18T16:11:08.704009+00:00",
+   "week": "2026-S51",
+   "tf": "15m",
+   "dir": -1,
+   "method": "confluence",
+   "r": 1.33,
+   "kind": "trail",
+   "ok": false,
+   "dec": "RISQUE_IA",
+   "nv": 4,
+   "news": false,
+   "tid": "15m|2026-12-18T13:15:00+00:00",
+   "r1": 1.0,
+   "r3": 4.0
+  },
+  {
+   "t": "2026-12-18T16:20:00+00:00",
+   "week": "2026-S51",
+   "tf": "5m",
+   "dir": -1,
+   "method": "ob",
+   "r": -1.0,
+   "kind": "stop",
+   "ok": false,
+   "dec": "EVITER",
+   "nv": 5,
+   "news": false,
+   "tid": "5m|ob|2026-12-18T16:00:00+00:00",
+   "r1": -1.0,
+   "r3": -3.0
+  },
+  {
+   "t": "2026-12-18T18:01:36.353681+00:00",
+   "week": "2026-S51",
+   "tf": "15m",
+   "dir": -1,
+   "method": "ob",
+   "r": -1.0,
+   "kind": "stop",
+   "ok": false,
+   "dec": "EVITER",
+   "nv": 5,
+   "news": false,
+   "tid": "15m|ob|2026-12-18T16:30:00+00:00",
+   "r1": -1.0,
+   "r3": -3.0
+  },
+  {
+   "t": "2026-12-20T23:00:00+00:00",
+   "week": "2026-S52",
+   "tf": "5m",
+   "dir": -1,
+   "method": "carnet",
+   "r": -1.0,
+   "kind": "stop",
+   "ok": false,
+   "dec": "RISQUE",
+   "nv": 4,
+   "news": false,
+   "tid": "5m|carnet|2026-12-18T21:20:00+00:00",
+   "r1": -1.0,
+   "r3": -3.0
+  },
+  {
+   "t": "2026-12-20T23:00:00+00:00",
+   "week": "2026-S52",
+   "tf": "15m",
+   "dir": -1,
+   "method": "ob",
+   "r": -1.0,
+   "kind": "stop",
+   "ok": false,
+   "dec": "RISQUE",
+   "nv": 5,
+   "news": false,
+   "tid": "15m|ob|2026-12-18T21:15:00+00:00",
+   "r1": -1.0,
+   "r3": -3.0
+  },
+  {
+   "t": "2026-12-20T23:11:03.323838+00:00",
+   "week": "2026-S52",
+   "tf": "1h",
+   "dir": -1,
+   "method": "tendance",
+   "r": 1.33,
+   "kind": "trail",
+   "ok": false,
+   "dec": "EVITER",
+   "nv": 3,
+   "news": false,
+   "tid": "1h|tendance|2026-12-17T21:00:00+00:00",
+   "r1": 1.0,
+   "r3": 4.0
+  },
+  {
+   "t": "2026-12-20T23:05:00+00:00",
+   "week": "2026-S52",
+   "tf": "15m",
+   "dir": -1,
+   "method": "confluence",
+   "r": -1.0,
+   "kind": "stop",
+   "ok": false,
+   "dec": "EVITER",
+   "nv": 5,
+   "news": false,
+   "tid": "15m|2026-12-18T19:15:00+00:00",
+   "r1": -1.0,
+   "r3": -3.0
+  },
+  {
+   "t": "2026-12-21T01:15:56.812846+00:00",
+   "week": "2026-S52",
+   "tf": "15m",
+   "dir": 1,
+   "method": "confluence",
+   "r": 1.33,
+   "kind": "trail",
+   "ok": false,
+   "dec": "VOTE",
+   "nv": 1,
+   "news": false,
+   "tid": "15m|2026-12-18T17:30:00+00:00",
+   "r1": 1.0,
+   "r3": 4.0
+  },
+  {
+   "t": "2026-12-21T02:40:00+00:00",
+   "week": "2026-S52",
+   "tf": "1h",
+   "dir": 1,
+   "method": "tendance",
+   "r": -1.0,
+   "kind": "stop",
+   "ok": false,
+   "dec": "NUIT",
+   "nv": 1,
+   "news": false,
+   "tid": "1h|tendance|2026-12-20T23:00:00+00:00",
+   "r1": -1.0,
+   "r3": -3.0
+  },
+  {
+   "t": "2026-12-21T04:45:00+00:00",
+   "week": "2026-S52",
+   "tf": "15m",
+   "dir": -1,
+   "method": "confluence",
+   "r": -1.0,
+   "kind": "stop",
+   "ok": false,
+   "dec": "NUIT",
+   "nv": 3,
+   "news": false,
+   "tid": "15m|2026-12-21T02:15:00+00:00",
+   "r1": -1.0,
+   "r3": -3.0
+  },
+  {
+   "t": "2026-12-21T07:00:00+00:00",
+   "week": "2026-S52",
+   "tf": "15m",
+   "dir": 1,
+   "method": "confluence",
+   "r": -1.0,
+   "kind": "stop",
+   "ok": false,
+   "dec": "NUIT",
+   "nv": 1,
+   "news": false,
+   "tid": "15m|2026-12-21T04:45:00+00:00",
+   "r1": -1.0,
+   "r3": -3.0
+  },
+  {
+   "t": "2026-12-21T11:10:00+00:00",
+   "week": "2026-S52",
+   "tf": "5m",
+   "dir": -1,
+   "method": "ob",
+   "r": 0.33,
+   "kind": "be",
+   "ok": false,
+   "dec": "EVITER",
+   "nv": 5,
+   "news": false,
+   "tid": "5m|ob|2026-12-21T10:00:00+00:00",
+   "r1": 1.0,
+   "r3": 1.0
+  },
+  {
+   "t": "2026-12-21T14:15:00+00:00",
+   "week": "2026-S52",
+   "tf": "15m",
+   "dir": -1,
+   "method": "confluence",
+   "r": 2.01,
+   "kind": "tp3",
+   "ok": false,
+   "dec": "EVITER",
+   "nv": 5,
+   "news": false,
+   "tid": "15m|2026-12-21T06:45:00+00:00",
+   "r1": 1.0,
+   "r3": 6.0
+  },
+  {
+   "t": "2026-12-21T14:15:00+00:00",
+   "week": "2026-S52",
+   "tf": "5m",
+   "dir": -1,
+   "method": "ob",
+   "r": 2.01,
+   "kind": "tp3",
+   "ok": false,
+   "dec": "EVITER",
+   "nv": 5,
+   "news": false,
+   "tid": "5m|ob|2026-12-21T13:15:00+00:00",
+   "r1": 1.0,
+   "r3": 6.0
+  },
+  {
+   "t": "2026-12-21T20:41:01.699690+00:00",
+   "week": "2026-S52",
+   "tf": "5m",
+   "dir": -1,
+   "method": "ob",
+   "r": 0.33,
+   "kind": "be",
+   "ok": false,
+   "dec": "EVITER",
+   "nv": 4,
+   "news": false,
+   "tid": "5m|ob|2026-12-21T19:40:00+00:00",
+   "r1": 1.0,
+   "r3": 1.0
+  },
+  {
+   "t": "2026-12-21T23:10:58.453931+00:00",
+   "week": "2026-S52",
+   "tf": "5m",
+   "dir": -1,
+   "method": "ob",
+   "r": -1.0,
+   "kind": "stop",
+   "ok": false,
+   "dec": "EVITER",
+   "nv": 4,
+   "news": false,
+   "tid": "5m|ob|2026-12-21T21:20:00+00:00",
+   "r1": -1.0,
+   "r3": -3.0
+  },
+  {
+   "t": "2026-12-22T01:40:56.998111+00:00",
+   "week": "2026-S52",
+   "tf": "15m",
+   "dir": -1,
+   "method": "confluence",
+   "r": 0.33,
+   "kind": "be",
+   "ok": false,
+   "dec": "EVITER",
+   "nv": 4,
+   "news": false,
+   "tid": "15m|2026-12-21T18:45:00+00:00",
+   "r1": 1.0,
+   "r3": 1.0
+  },
+  {
+   "t": "2026-12-22T03:20:00+00:00",
+   "week": "2026-S52",
+   "tf": "15m",
+   "dir": -1,
+   "method": "confluence",
+   "r": -1.0,
+   "kind": "stop",
+   "ok": false,
+   "dec": "NUIT",
+   "nv": 4,
+   "news": false,
+   "tid": "15m|2026-12-22T02:30:00+00:00",
+   "r1": -1.0,
+   "r3": -3.0
+  },
+  {
+   "t": "2026-12-22T04:30:00+00:00",
+   "week": "2026-S52",
+   "tf": "5m",
+   "dir": -1,
+   "method": "ob",
+   "r": 2.01,
+   "kind": "tp3",
+   "ok": false,
+   "dec": "NUIT",
+   "nv": 4,
+   "news": false,
+   "tid": "5m|ob|2026-12-22T03:25:00+00:00",
+   "r1": 1.0,
+   "r3": 6.0
+  },
+  {
+   "t": "2026-12-22T09:55:00+00:00",
+   "week": "2026-S52",
+   "tf": "5m",
+   "dir": 1,
+   "method": "carnet",
+   "r": -1.0,
+   "kind": "stop",
+   "ok": false,
+   "dec": "VOTE",
+   "nv": 0,
+   "news": false,
+   "tid": "5m|carnet|2026-12-22T07:20:00+00:00",
+   "r1": -1.0,
+   "r3": -3.0
+  },
+  {
+   "t": "2026-12-22T10:41:04.848678+00:00",
+   "week": "2026-S52",
+   "tf": "5m",
+   "dir": -1,
+   "method": "ob",
+   "r": 1.33,
+   "kind": "trail",
+   "ok": false,
+   "dec": "RISQUE_IA",
+   "nv": 4,
+   "news": false,
+   "tid": "5m|ob|2026-12-22T09:00:00+00:00",
+   "r1": 1.0,
+   "r3": 4.0
+  },
+  {
+   "t": "2026-12-22T12:55:00+00:00",
+   "week": "2026-S52",
+   "tf": "5m",
+   "dir": -1,
+   "method": "ob",
+   "r": 2.01,
+   "kind": "tp3",
+   "ok": false,
+   "dec": "EVITER",
+   "nv": 4,
+   "news": false,
+   "tid": "5m|ob|2026-12-22T12:05:00+00:00",
+   "r1": 1.0,
+   "r3": 6.0
+  },
+  {
+   "t": "2026-12-22T13:00:00+00:00",
+   "week": "2026-S52",
+   "tf": "1h",
+   "dir": -1,
+   "method": "tendance",
+   "r": 2.01,
+   "kind": "tp3",
+   "ok": false,
+   "dec": "EVITER",
+   "nv": 5,
+   "news": false,
+   "tid": "1h|tendance|2026-12-21T06:00:00+00:00",
+   "r1": 1.0,
+   "r3": 6.0
+  },
+  {
+   "t": "2026-12-22T13:00:00+00:00",
+   "week": "2026-S52",
+   "tf": "15m",
+   "dir": -1,
+   "method": "confluence",
+   "r": 2.01,
+   "kind": "tp3",
+   "ok": false,
+   "dec": "NUIT",
+   "nv": 4,
+   "news": false,
+   "tid": "15m|2026-12-22T03:30:00+00:00",
+   "r1": 1.0,
+   "r3": 6.0
+  },
+  {
+   "t": "2026-12-22T13:25:56.732099+00:00",
+   "week": "2026-S52",
+   "tf": "15m",
+   "dir": -1,
+   "method": "ob",
+   "r": 1.33,
+   "kind": "trail",
+   "ok": false,
+   "dec": "EVITER",
+   "nv": 4,
+   "news": false,
+   "tid": "15m|ob|2026-12-22T09:00:00+00:00",
+   "r1": 1.0,
+   "r3": 4.0
+  },
+  {
+   "t": "2026-12-22T14:16:08.946060+00:00",
+   "week": "2026-S52",
+   "tf": "15m",
+   "dir": -1,
+   "method": "confluence",
+   "r": 0.33,
+   "kind": "be",
+   "ok": false,
+   "dec": "EVITER",
+   "nv": 4,
+   "news": false,
+   "tid": "15m|2026-12-22T06:45:00+00:00",
+   "r1": 1.0,
+   "r3": 1.0
+  },
+  {
+   "t": "2026-12-22T14:25:00+00:00",
+   "week": "2026-S52",
+   "tf": "15m",
+   "dir": -1,
+   "method": "ob",
+   "r": 1.33,
+   "kind": "trail",
+   "ok": false,
+   "dec": "NUIT",
+   "nv": 4,
+   "news": false,
+   "tid": "15m|ob|2026-12-22T03:30:00+00:00",
+   "r1": 1.0,
+   "r3": 4.0
   }
  ],
- "last_report": "2026-S50",
+ "last_report": "2026-S51",
  "decisions": {
   "15m|2026-12-07T00:15:00+00:00": "EVITER",
   "15m|2026-12-07T08:15:00+00:00": "EVITER",
@@ -1381,6 +1813,16 @@
   "15m|2026-12-18T02:30:00+00:00": "NUIT",
   "15m|2026-12-18T07:30:00+00:00": "EVITER",
   "15m|2026-12-18T13:15:00+00:00": "RISQUE_IA",
+  "15m|2026-12-18T17:30:00+00:00": "VOTE",
+  "15m|2026-12-18T19:15:00+00:00": "EVITER",
+  "15m|2026-12-21T02:15:00+00:00": "NUIT",
+  "15m|2026-12-21T04:45:00+00:00": "NUIT",
+  "15m|2026-12-21T06:45:00+00:00": "EVITER",
+  "15m|2026-12-21T18:45:00+00:00": "EVITER",
+  "15m|2026-12-22T02:30:00+00:00": "NUIT",
+  "15m|2026-12-22T03:30:00+00:00": "NUIT",
+  "15m|2026-12-22T06:45:00+00:00": "EVITER",
+  "15m|2026-12-22T16:15:00+00:00": "EVITER",
   "15m|ict|2026-12-17T09:00:00+00:00": "EVITER",
   "15m|ob|2026-12-08T15:30:00+00:00": "RISQUE",
   "15m|ob|2026-12-09T03:15:00+00:00": "EVITER",
@@ -1392,9 +1834,18 @@
   "15m|ob|2026-12-15T23:30:00+00:00": "EVITER",
   "15m|ob|2026-12-16T19:15:00+00:00": "RISQUE",
   "15m|ob|2026-12-17T14:30:00+00:00": "VOTE",
+  "15m|ob|2026-12-18T16:30:00+00:00": "EVITER",
+  "15m|ob|2026-12-18T21:15:00+00:00": "RISQUE",
+  "15m|ob|2026-12-22T03:30:00+00:00": "NUIT",
+  "15m|ob|2026-12-22T09:00:00+00:00": "EVITER",
+  "15m|ob|2026-12-22T15:00:00+00:00": "EVITER",
   "1h|tendance|2026-12-16T23:00:00+00:00": "NUIT",
   "1h|tendance|2026-12-17T14:00:00+00:00": "EVITER",
   "1h|tendance|2026-12-17T21:00:00+00:00": "EVITER",
+  "1h|tendance|2026-12-20T23:00:00+00:00": "NUIT",
+  "1h|tendance|2026-12-21T02:00:00+00:00": "NUIT",
+  "1h|tendance|2026-12-21T06:00:00+00:00": "EVITER",
+  "1h|tendance|2026-12-22T16:00:00+00:00": "EVITER",
   "5m|2026-12-07T15:55:00+00:00": "EVITER",
   "5m|2026-12-07T20:40:00+00:00": "EVITER",
   "5m|2026-12-08T01:15:00+00:00": "EVITER",
@@ -1452,6 +1903,8 @@
   "5m|carnet|2026-12-18T00:40:00+00:00": "NUIT",
   "5m|carnet|2026-12-18T04:05:00+00:00": "NUIT",
   "5m|carnet|2026-12-18T11:35:00+00:00": "EVITER",
+  "5m|carnet|2026-12-18T21:20:00+00:00": "RISQUE",
+  "5m|carnet|2026-12-22T07:20:00+00:00": "VOTE",
   "5m|ob|2026-12-07T23:45:00+00:00": "EVITER",
   "5m|ob|2026-12-08T05:10:00+00:00": "EVITER",
   "5m|ob|2026-12-08T13:55:00+00:00": "EVITER",
@@ -1478,64 +1931,72 @@
   "5m|ob|2026-12-17T19:30:00+00:00": "VOTE",
   "5m|ob|2026-12-18T04:40:00+00:00": "NUIT",
   "5m|ob|2026-12-18T07:50:00+00:00": "EVITER",
-  "5m|ob|2026-12-18T08:05:00+00:00": "EVITER"
+  "5m|ob|2026-12-18T08:05:00+00:00": "EVITER",
+  "5m|ob|2026-12-18T16:00:00+00:00": "EVITER",
+  "5m|ob|2026-12-21T10:00:00+00:00": "EVITER",
+  "5m|ob|2026-12-21T13:15:00+00:00": "EVITER",
+  "5m|ob|2026-12-21T19:40:00+00:00": "EVITER",
+  "5m|ob|2026-12-21T21:20:00+00:00": "EVITER",
+  "5m|ob|2026-12-22T03:25:00+00:00": "NUIT",
+  "5m|ob|2026-12-22T09:00:00+00:00": "RISQUE_IA",
+  "5m|ob|2026-12-22T12:05:00+00:00": "EVITER"
  },
  "version": "3.4-pris",
  "warned": [],
- "tg_offset": 541853488,
+ "tg_offset": 541853536,
  "carnet": {
   "open": null,
   "checked": "2026-12-16T11:35:00+00:00",
-  "last_signal": "2026-12-18T11:35:00+00:00"
+  "last_signal": "2026-12-22T07:20:00+00:00"
  },
  "calage": [
   [
-   1797601851,
-   21.96
+   1797961327,
+   21.23
   ],
   [
-   1797602161,
-   22.42
+   1797961563,
+   21.41
   ],
   [
-   1797602505,
-   22.61
+   1797961857,
+   21.42
   ],
   [
-   1797602759,
-   21.73
+   1797962154,
+   20.65
   ],
   [
-   1797603084,
-   21.86
+   1797962485,
+   21.56
   ],
   [
-   1797603370,
-   21.98
+   1797962755,
+   20.45
   ],
   [
-   1797603670,
-   21.64
+   1797963059,
+   21.66
   ],
   [
-   1797603949,
-   20.91
+   1797963370,
+   21.49
   ],
   [
-   1797604282,
-   21.36
+   1797963657,
+   21.63
   ],
   [
-   1797604554,
-   20.86
+   1797963945,
+   21.26
   ],
   [
-   1797604862,
-   21.03
+   1797964292,
+   21.19
   ],
   [
-   1797605185,
-   20.1
+   1797964554,
+   21.61
   ]
  ],
  "calage_trades": {
@@ -1592,119 +2053,176 @@
   "5m|ob|2026-12-18T07:50:00+00:00": 6,
   "5m|ob|2026-12-18T08:05:00+00:00": 6,
   "5m|carnet|2026-12-18T11:35:00+00:00": 6,
-  "15m|2026-12-18T13:15:00+00:00": 7
+  "15m|2026-12-18T13:15:00+00:00": 7,
+  "5m|ob|2026-12-18T16:00:00+00:00": 6,
+  "15m|ob|2026-12-18T16:30:00+00:00": 6,
+  "15m|2026-12-18T19:15:00+00:00": 6,
+  "15m|2026-12-21T06:45:00+00:00": 6,
+  "1h|tendance|2026-12-21T06:00:00+00:00": 5,
+  "5m|ob|2026-12-21T10:00:00+00:00": 5,
+  "5m|ob|2026-12-21T13:15:00+00:00": 6,
+  "15m|2026-12-21T18:45:00+00:00": 6,
+  "5m|ob|2026-12-21T19:40:00+00:00": 5,
+  "5m|ob|2026-12-21T21:20:00+00:00": 4,
+  "15m|2026-12-22T06:45:00+00:00": 6,
+  "5m|ob|2026-12-22T09:00:00+00:00": 7,
+  "15m|ob|2026-12-22T09:00:00+00:00": 6,
+  "5m|ob|2026-12-22T12:05:00+00:00": 6,
+  "15m|ob|2026-12-22T15:00:00+00:00": 6,
+  "15m|2026-12-22T16:15:00+00:00": 5,
+  "1h|tendance|2026-12-22T16:00:00+00:00": 6
  },
  "calage_hl": [
   [
-   1797601851,
-   -2.57
+   1797961327,
+   -2.25
   ],
   [
-   1797602161,
-   -1.15
+   1797961563,
+   -1.44
   ],
   [
-   1797602505,
-   -0.93
+   1797961857,
+   -1.83
   ],
   [
-   1797602759,
-   -1.17
+   1797962154,
+   -1.8
   ],
   [
-   1797603084,
-   -1.01
+   1797962485,
+   -2.13
   ],
   [
-   1797603370,
-   -0.81
+   1797962755,
+   -2.19
   ],
   [
-   1797603670,
-   -1.13
+   1797963059,
+   -1.63
   ],
   [
-   1797603949,
-   -2.05
+   1797963370,
+   -1.03
   ],
   [
-   1797604282,
-   -2.07
+   1797963657,
+   -0.85
   ],
   [
-   1797604554,
-   -1.34
+   1797963945,
+   -0.61
   ],
   [
-   1797604862,
-   -1.9
+   1797964292,
+   -1.08
   ],
   [
-   1797605185,
-   -2.68
+   1797964554,
+   -0.59
   ]
  ],
  "suivis": {
-  "1h|tendance|2026-12-17T21:00:00+00:00": {
+  "1h|tendance|2026-12-21T02:00:00+00:00": {
    "tf": "1h",
-   "dec": "EVITER",
-   "checked": "2026-12-18T14:40:00+00:00",
+   "dec": "NUIT",
+   "checked": "2026-12-22T18:30:00+00:00",
    "trade": {
     "dir": -1,
-    "entry": 3694.485,
-    "stop": 3666.7805662737615,
-    "sl0": 3722.189433726239,
-    "risk": 27.704433726238676,
-    "tp1": 3666.7805662737615,
-    "tp2": 3639.076132547523,
-    "tp3": 3611.371698821284,
+    "entry": 3650.075,
+    "stop": 3621.70280426133,
+    "sl0": 3678.4471957386695,
+    "risk": 28.37219573866969,
+    "tp1": 3621.70280426133,
+    "tp2": 3593.3306085226604,
+    "tp3": 3564.9584127839908,
     "hit1": true,
     "hit2": true,
     "remaining": 0.3399999999999999,
     "realized": 0.99,
     "stop_r": 1.0,
     "has_tp3": true,
-    "opened": "2026-12-17T21:00:00+00:00",
+    "opened": "2026-12-21T02:00:00+00:00",
     "method": "tendance",
     "votes": [
      true,
      true,
      true,
-     false,
-     false
+     true,
+     true
     ],
-    "score": 3,
-    "trigger": "Prise de liquidit\u00e9 de la veille",
+    "score": 5,
+    "trigger": "Repli sur EMA 20",
     "checks": [
      true,
      true,
      true,
-     false,
-     false
+     true,
+     true
     ],
-    "detail": "D\u00e9clencheurs : Prise de liquidit\u00e9 de la veille"
+    "detail": "D\u00e9clencheurs : Repli sur EMA 20"
    }
   },
-  "15m|2026-12-18T13:15:00+00:00": {
+  "15m|ob|2026-12-22T15:00:00+00:00": {
    "tf": "15m",
-   "dec": "RISQUE_IA",
-   "checked": "2026-12-18T14:40:00+00:00",
+   "dec": "EVITER",
+   "checked": "2026-12-22T18:30:00+00:00",
    "trade": {
     "dir": -1,
-    "entry": 3651.275,
-    "stop": 3640.9361966426936,
-    "sl0": 3661.6138033573066,
-    "risk": 10.33880335730646,
-    "tp1": 3640.9361966426936,
-    "tp2": 3630.597393285387,
-    "tp3": 3620.2585899280807,
-    "hit1": true,
-    "hit2": true,
-    "remaining": 0.3399999999999999,
-    "realized": 0.99,
-    "stop_r": 1.0,
+    "entry": 3605.0800000000004,
+    "stop": 3627.9029772931945,
+    "sl0": 3627.9029772931945,
+    "risk": 22.82297729319407,
+    "tp1": 3582.2570227068063,
+    "tp2": 3559.4340454136122,
+    "tp3": 3536.611068120418,
+    "hit1": false,
+    "hit2": false,
+    "remaining": 1.0,
+    "realized": 0.0,
+    "stop_r": -1.0,
     "has_tp3": true,
-    "opened": "2026-12-18T13:15:00+00:00",
+    "opened": "2026-12-22T15:00:00+00:00",
+    "method": "ob",
+    "votes": [
+     true,
+     true,
+     true,
+     true,
+     false
+    ],
+    "score": 5,
+    "trigger": "Order block CHoCH",
+    "checks": [
+     true,
+     true,
+     true,
+     true,
+     true
+    ],
+    "detail": "Order block 3 617.38 \u2013 3 625.88 (bougie du 22/12 04:15), retour de 78 % de l'impulsion, FVG laiss\u00e9 par l'impulsion"
+   }
+  },
+  "15m|2026-12-22T16:15:00+00:00": {
+   "tf": "15m",
+   "dec": "EVITER",
+   "checked": "2026-12-22T18:30:00+00:00",
+   "trade": {
+    "dir": -1,
+    "entry": 3593.83,
+    "stop": 3616.5446930652447,
+    "sl0": 3616.5446930652447,
+    "risk": 22.714693065244774,
+    "tp1": 3571.115306934755,
+    "tp2": 3548.4006138695104,
+    "tp3": 3525.6859208042656,
+    "hit1": false,
+    "hit2": false,
+    "remaining": 1.0,
+    "realized": 0.0,
+    "stop_r": -1.0,
+    "has_tp3": true,
+    "opened": "2026-12-22T16:15:00+00:00",
     "method": "confluence",
     "votes": [
      true,
@@ -1713,42 +2231,93 @@
      true,
      false
     ],
-    "score": 4,
+    "score": 3,
     "trigger": "Pullback",
+    "checks": [
+     true,
+     true,
+     false,
+     true,
+     false
+    ]
+   }
+  },
+  "1h|tendance|2026-12-22T16:00:00+00:00": {
+   "tf": "1h",
+   "dec": "EVITER",
+   "checked": "2026-12-22T18:30:00+00:00",
+   "trade": {
+    "dir": -1,
+    "entry": 3595.83,
+    "stop": 3624.8609183367807,
+    "sl0": 3624.8609183367807,
+    "risk": 29.030918336780815,
+    "tp1": 3566.799081663219,
+    "tp2": 3537.7681633264383,
+    "tp3": 3508.7372449896575,
+    "hit1": false,
+    "hit2": false,
+    "remaining": 1.0,
+    "realized": 0.0,
+    "stop_r": -1.0,
+    "has_tp3": true,
+    "opened": "2026-12-22T16:00:00+00:00",
+    "method": "tendance",
+    "votes": [
+     true,
+     true,
+     true,
+     true,
+     false
+    ],
+    "score": 4,
+    "trigger": "Repli sur EMA 20",
     "checks": [
      true,
      true,
      true,
      true,
      false
-    ]
+    ],
+    "detail": "D\u00e9clencheurs : Repli sur EMA 20"
    }
   }
  },
  "cadre_ko": 0,
  "plan": {
   "biais": "vente",
-  "resume": "L'or est \u00e0 3 671,73 $, pr\u00e8s du bas de l'Asie (3 670,43), et les strat\u00e9gies privil\u00e9gient la VENTE (D1, H4 et momentum 60 jours baissiers). Hier soir l'analyse \u00e9tait neutre avec un prix \u00e0 3 713,62 : la nuit a fait baisser l'or d'environ 42 $ et H1 est pass\u00e9e d'haussi\u00e8re \u00e0 neutre, ce qui fait basculer le biais vers la vente. Le calme de la tendance (ADX 18) incite \u00e0 la prudence ; l'annonce de 16h (Michigan) peut faire bouger l'or, et un titre de presse parle de paris sur une hausse des taux de la Fed qui p\u00e8sent sur le m\u00e9tal.",
-  "achat": "Achat contre-tendance, seulement apr\u00e8s une cl\u00f4ture H1 au-dessus de 3 725,62, puis un retour qui tient ce niveau ; premier objectif 3 747,42 (haut des 5 derni\u00e8res s\u00e9ances, stops probables au-dessus).",
-  "vente": "Vente apr\u00e8s une cl\u00f4ture H1 sous 3 669,92 (bas de l'Asie cass\u00e9), objectif 3 652,42 puis 3 614,02 ; ou si le prix rejette la zone 3 718,52-3 725,62 (m\u00e8che au-dessus puis cl\u00f4ture H1 sous 3 710).",
+  "resume": "L'or est \u00e0 3 593,80, sous le support 3 613,5 que le prix testait hier soir. Les quatre tendances (D1, 60 jours, H4, H1) sont baissi\u00e8res, donc le sens \u00e0 privil\u00e9gier reste la vente. La nuit a cass\u00e9 ce support et le plus bas de la veille (3 612,61), et l'Asie a fait un bas \u00e0 3 591,11. Aujourd'hui, l'or peut bouger sur la tenue de ce bas et sur le chiffre am\u00e9ricain de 16h.",
+  "achat": "Pas d'achat dans le sens de la tendance. Un achat de rebond demande une m\u00e8che sous 3 591,11 puis une cl\u00f4ture H1 au-dessus de 3 627,5, avec un premier objectif vers 3 643. Un achat plus solide demande une cl\u00f4ture H1 au-dessus de 3 688,08.",
+  "vente": "Vente sur un retour vers 3 613\u20133 618 qui est rejet\u00e9, car le support cass\u00e9 devient une r\u00e9sistance, avec une invalidation au-dessus de 3 662,5. Une cl\u00f4ture H1 sous 3 591,11 prolongerait la baisse sous le chiffre rond 3 600. Autre option : un rebond vers 3 627\u20133 645 rejet\u00e9, avec une cl\u00f4ture H1 sous 3 627,5.",
   "niveaux": [
-   "3 747.42 : haut des 5 derni\u00e8res s\u00e9ances, stops probables au-dessus",
-   "3 725.62 : sommet H1 r\u00e9cent, r\u00e9sistance cl\u00e9",
-   "3 718.52 : haut de la s\u00e9ance en cours",
-   "3 700 : chiffre rond, proche du haut pr\u00e9c\u00e9dent 3 704.42, stops group\u00e9s",
-   "3 652.42 : bas de la s\u00e9ance en cours, proche du bas H4 3 652.4",
-   "3 614.02 : bas des 5 derni\u00e8res s\u00e9ances, support majeur"
+   "3 688,08 : plus haut de la s\u00e9ance, la cl\u00f4ture H1 au-dessus remettrait la baisse en doute",
+   "3 662,48 : dernier sommet H1 baissier, zone d'invalidation des ventes",
+   "3 627,48 : ancien creux H1 (bas de la s\u00e9ance pr\u00e9c\u00e9dente), r\u00e9sistance probable au rebond",
+   "3 613,5 : plus bas de la s\u00e9ance et des 5 derniers jours, d\u00e9j\u00e0 touch\u00e9 sur D1 et H4, stops probablement group\u00e9s dessous",
+   "3 600 : chiffre rond, zone o\u00f9 les ordres stop se concentrent et objectif naturel d'une cassure"
   ],
-  "eviter": "Ne pas trader pendant l'Asie, ni au milieu de la zone 3 700-3 718 sans cl\u00f4ture H1 claire, ni juste avant et pendant les annonces de 16h ; attendre Londres puis New York.",
-  "lecons": "Sur 24 h, l'\u00e9chantillon est trop petit pour conclure : 5 trades gagnants contre 6 perdants, avec des gains surtout sur le 5m et en mode silencieux, et des pertes surtout sur le 15m. Sur 30 jours la plupart des strat\u00e9gies sont n\u00e9gatives, donc prudence et attendre une confirmation de cl\u00f4ture.",
-  "fait": "2026-12-17",
-  "votes": "Tendance D1 baissi\u00e8re \u00b7 momentum 60 jours n\u00e9gatif \u00b7 H4 baissi\u00e8re \u00b7 H1 neutre",
-  "quand": "18/12 08:01"
+  "eviter": "\u00c9vite de trader la minute de l'annonce de 16h00 et de vendre en plein milieu de la zone 3 627\u20133 660. \u00c9vite aussi de courir apr\u00e8s la baisse sans retour sur 3 613\u20133 618 : les cassures de chiffres ronds comme 3 600 font souvent un aller-retour rapide.",
+  "lecons": "\u00c9chantillon trop petit (1 \u00e0 3 trades par strat\u00e9gie) pour conclure. Les signaux envoy\u00e9s Order block 5m, Tendance H1 et Confluence Pro 15m ont gagn\u00e9, alors que Confluence Pro 5m reste n\u00e9gatif sur 30 jours (-6,36R).",
+  "fait": "2026-12-21",
+  "votes": "Tendance D1 baissi\u00e8re \u00b7 momentum 60 jours n\u00e9gatif \u00b7 H4 baissi\u00e8re \u00b7 H1 baissi\u00e8re",
+  "quand": "22/12 08:02"
  },
  "plan_essais": 0,
- "matin": "2026-12-18",
+ "matin": "2026-12-22",
  "matin_essais": 0,
  "pris": {
-  "15m|2026-12-18T13:15:00+00:00": 3
+  "15m|2026-12-18T13:15:00+00:00": 3,
+  "15m|ob|2026-12-18T16:30:00+00:00": 3,
+  "15m|ob|2026-12-18T21:15:00+00:00": 3,
+  "5m|ob|2026-12-21T10:00:00+00:00": 3,
+  "5m|ob|2026-12-21T13:15:00+00:00": 3,
+  "15m|2026-12-21T18:45:00+00:00": 3,
+  "5m|ob|2026-12-21T21:20:00+00:00": 3,
+  "15m|2026-12-22T06:45:00+00:00": 3,
+  "5m|ob|2026-12-22T09:00:00+00:00": 3,
+  "5m|ob|2026-12-22T12:05:00+00:00": 3,
+  "15m|ob|2026-12-22T15:00:00+00:00": 3,
+  "15m|2026-12-22T16:15:00+00:00": 0,
+  "1h|tendance|2026-12-22T16:00:00+00:00": 3
  }
 }

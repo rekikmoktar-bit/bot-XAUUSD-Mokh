@@ -69,14 +69,14 @@ Sous chaque trade, 3 boutons : **❌ No trade**, **1️⃣ 1 position**, **3️�
 
 ### ⚡ Compte démo PU Prime : exécution des trades
 Deux modes, en même temps :
-- **Automatique** : chaque trade **À PRENDRE (9-10/10)** est passé tout seul sur le compte démo, et un message ⚡ le confirme.
+- **Automatique** : chaque trade **5/5** (hors nuit, annonces et risque bloqué), même noté bas par Claude, et chaque trade **À PRENDRE (9-10/10)** est passé tout seul sur le compte démo ; un message ⚡ le confirme.
 - **Bouton « ⚡ Exécuter sur démo »** sous chaque trade envoyé (même 8/10, 7/10 ou non validé) : exécution immédiate. Le bot écoute Telegram entre ses passages, donc l'exécution prend quelques secondes en général, et 5 minutes au pire.
 
-Comment l'ordre est passé : 3 positions (TP1, TP2, TP3) au marché, avec le SL du bot. Chaque position risque 1R = 1 % du solde démo. Le SL passe au break-even après TP1, puis au niveau du TP1 après TP2. Quand le bot clôt le trade, les positions encore ouvertes sont fermées. L'ordre est refusé si le trade est terminé, si le TP1 est déjà touché, si le prix est parti de plus de 0,5R vers le TP1 ou si le signal a plus de 4 h. **Le bot refuse tout compte qui n'est pas un compte DÉMO.**
+Comment l'ordre est passé : 3 positions (TP1, TP2, TP3) au marché, avec le SL du bot. Lot de chaque position : 0,01 par tranche de 2000 $ de solde (100 000 $ → 3 × 0,50), à la hausse comme à la baisse. Le SL passe au break-even après TP1, puis au niveau du TP1 après TP2. Quand le bot clôt le trade, les positions encore ouvertes sont fermées. L'ordre est refusé si le trade est terminé, si le TP1 est déjà touché, si le prix est parti de plus de 0,5R vers le TP1 ou si le signal a plus de 4 h. **Le bot refuse tout compte qui n'est pas un compte DÉMO.**
 
 Mise en place (une seule fois) :
 1. Ouvre un compte **démo MT5** chez PU Prime et garde le login, le mot de passe et le serveur (ex. PUPrime-Demo).
-2. Crée un compte sur **app.metaapi.cloud**. Ajoute ton compte MT5 (login, mot de passe, serveur) et note son **ID** ainsi que sa **région** (london, new-york…). MetaApi est gratuit pour un seul compte.
+2. Crée un compte sur **app.metaapi.cloud**. Ajoute ton compte MT5 (login, mot de passe, serveur) et note son **ID** ainsi que sa **région** (london, new-york…). MetaApi peut être payant (environ 9 $/mois en haute fiabilité).
 3. Récupère ton **jeton API** sur app.metaapi.cloud/token.
 4. Dans GitHub : **Settings → Secrets and variables → Actions → New repository secret**. Ajoute `METAAPI_TOKEN` (le jeton) et `METAAPI_ACCOUNT_ID` (l'ID du compte).
 5. Dans `config.json`, bloc `demo` : mets `"actif": true` et la bonne `"region"`. Envoie ensuite **/demo** au bot pour vérifier.
@@ -84,10 +84,10 @@ Mise en place (une seule fois) :
 | Réglage du bloc `demo` | Rôle |
 |---|---|
 | `actif` | interrupteur général |
-| `execution_auto`, `auto_niveaux` | exécution automatique ; `["PRENDRE"]` = 9-10/10, ajoute `"PRESQUE"` pour 8/10 |
+| `execution_auto`, `auto_niveaux`, `auto_votes` | exécution automatique ; `["PRENDRE"]` = 9-10/10 ; `auto_votes` 5 = tous les trades 5/5 (mets 3 pour 3/5 et plus) |
 | `bouton_execution` | bouton ⚡ sous chaque trade |
 | `positions` | 3 (TP1, TP2, TP3) ou 1 (TP1) |
-| `risque_pourcent_par_position`, `max_lots_par_position` | taille : 1R = % du solde démo, par position |
+| `lot_par_palier`, `palier_usd`, `max_lots_par_position` | taille de chaque position : 0,01 lot par 2000 $ |
 | `symbole`, `region` | symbole de l'or chez le broker (trouvé tout seul si c'est XAUUSD.s par exemple), région MetaApi |
 | `ecart_max_r`, `age_max_minutes` | refus si le prix est déjà trop parti ou si le signal est trop vieux |
 | `suivre_sl_du_bot`, `fermer_a_la_fin_du_bot` | break-even / SL au TP1, fermeture à la fin du trade du bot |
@@ -161,3 +161,14 @@ Tu dois maintenant avoir **3 secrets** : `TELEGRAM_TOKEN`, `TELEGRAM_CHAT_ID` et
 - **Prix.** Les prix viennent de Kraken PAXG/USD, ou de Binance XAUUSDT si Binance est accessible. Ils peuvent différer de quelques dollars de ton broker : fie-toi aux **distances en $**.
 - **Claude peut se tromper.** Regarde le bilan : si les signaux écartés auraient rapporté plus que les signaux validés plusieurs semaines de suite, baisse `"ai_take_min"` ou désactive l'analyse.
 - Ce n'est pas un conseil financier. Observe plusieurs semaines avant de trader en réel.
+
+## Boutons rapides (facultatif, Cloudflare gratuit)
+
+Sans cela, un clic sur un bouton n'est lu qu'au passage suivant du bot. Avec, le ✅ s'affiche tout de suite.
+
+1. Crée un compte sur cloudflare.com, puis ouvre **Workers & Pages** une fois pour choisir ton adresse `workers.dev`.
+2. Crée un jeton API avec le modèle **Edit Cloudflare Workers** et note ton **Account ID**.
+3. Sur GitHub : **Settings → Secrets and variables → Actions**, ajoute `CLOUDFLARE_API_TOKEN` et `CLOUDFLARE_ACCOUNT_ID`.
+4. **Actions → Boutons rapides → Run workflow** (`installer`).
+
+Pour revenir en arrière : même workflow avec `desactiver`.

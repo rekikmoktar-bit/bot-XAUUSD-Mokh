@@ -36,6 +36,7 @@ Secrets (variables d'environnement) : TELEGRAM_TOKEN, TELEGRAM_CHAT_ID, ANTHROPI
 Ce n'est pas un conseil financier. Testez avant de risquer de l'argent réel.
 """
 
+import hashlib
 import json
 import os
 import sys
@@ -43,6 +44,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from datetime import timedelta
 
 import numpy as np
@@ -920,7 +922,7 @@ def record_pris(state, cfg, tid, n, msg):
     ref = f"{name[0]} · {METHOD_LABEL.get(name[1], 'Confluence Pro') if len(name) == 3 else 'Confluence Pro'} du {hhmm(pd.Timestamp(name[-1]))}"
     if done and old != n:
         r = done[-1].get(f"r{n}", 0.0) if n else 0.0
-        send(f"📝 Noté : *{PRIS_TXT[n]}* sur le trade {ref} (déjà terminé) → *{rtxt(r)}* pour toi.")
+        print(f"Trade {ref} (déjà terminé) : {PRIS_LABEL[n]} → {rtxt(r)}")  # pas de message : le ✅ suffit
     elif old != n:
         print(f"Trade {tid} : {PRIS_LABEL[n]}")
 
@@ -936,10 +938,12 @@ DEMO_DEFAULTS = {
     "actif": False,                     # interrupteur général (true quand les secrets MetaApi sont en place)
     "execution_auto": True,             # exécuter tout seul les trades des niveaux ci-dessous
     "auto_niveaux": ["PRENDRE"],        # PRENDRE = 9-10/10 ; ajouter "PRESQUE" pour 8/10
+    "auto_votes": 5,                    # exécute aussi tout trade avec au moins ce nombre de stratégies d'accord (6 = jamais)
     "bouton_execution": True,           # bouton ⚡ sous chaque trade envoyé
     "positions": 3,                     # 3 positions (TP1, TP2, TP3) ou 1 position (TP1)
-    "risque_pourcent_par_position": 1.0,  # 1R = ce % du solde démo, pour CHAQUE position
-    "max_lots_par_position": 5.0,
+    "lot_par_palier": 0.01,             # lot de CHAQUE position : 0,01 par tranche de solde (100 000 $ → 0,50)
+    "palier_usd": 2000,                 # le lot monte et descend avec le solde
+    "max_lots_par_position": 10.0,
     "symbole": "XAUUSD",                # si le symbole n'existe pas (ex. XAUUSD.s), le bot cherche XAUUSD* tout seul
     "region": "london",                 # région MetaApi du compte (london, new-york, singapore…)
     "ecart_max_r": 0.5,                 # refus si le prix est déjà parti de plus de 0,5R vers le TP1
@@ -1077,18 +1081,21 @@ def demo_execute(cfg, state, tid, mode):
         vmin = float(spec.get("minVolume") or step)
         vmax = min(float(spec.get("maxVolume") or 100), float(d["max_lots_par_position"]))
         digits = int(spec.get("digits") or 2)
-        risk_usd = float(info.get("balance", 0)) * float(d["risque_pourcent_par_position"]) / 100
-        lots = min(vmax, np.floor(risk_usd / (dist * contract) / step + 1e-9) * step)
-        lots = round(lots, 4)
+        balance = float(info.get("balance", 0))
+        paliers = np.floor(balance / float(d["palier_usd"]) + 1e-9)
+        lots = min(vmax, np.floor(paliers * float(d["lot_par_palier"]) / step + 1e-9) * step)
+        lots = round(float(lots), 4)
         if lots < vmin - 1e-9:
-            return (f"🚫 Trade {ref} : même {vmin:g} lot risquerait {vmin * contract * dist:.0f} $ par position, "
-                    f"plus que {risk_usd:.0f} $ ({d['risque_pourcent_par_position']:g} % du solde démo).")
+            return f"🚫 Trade {ref} : solde démo {balance:.0f} $ trop petit pour {vmin:g} lot."
+        tag = f"XB{zlib.crc32(tid.encode()):08x}"
+        if any(tag in str(p.get("comment", "")) for p in (mapi(cfg, "GET", "/positions") or [])):
+            return f"ℹ️ Trade {ref} déjà ouvert sur le compte démo."
         tps = [t["tp1"], t["tp2"], t["tp3"] if t.get("has_tp3", True) else t["tp2"]][:n]
         pos = []
         for k, tp in enumerate(tps):
             res = demo_trade(cfg, {"actionType": "ORDER_TYPE_BUY" if lng else "ORDER_TYPE_SELL", "symbol": sym, "volume": lots,
                                    "stopLoss": round(sl, digits), "takeProfit": round(tp, digits),
-                                   "comment": f"bot {name[0]} {k + 1}/{n}"[:26]})
+                                   "comment": f"{tag} {k + 1}/{n}"})
             pos.append(dict(id=str(res.get("positionId") or res.get("orderId") or ""), tp=round(tp, digits)))
     except DemoError as e:
         if "pos" in locals() and pos:
@@ -1098,21 +1105,31 @@ def demo_execute(cfg, state, tid, mode):
         return f"⚠️ Exécution démo impossible pour {ref} : {e}{done}"
     trades[tid] = dict(mode=mode, t=pd.Timestamp.now(tz="UTC").isoformat(), dir=t["dir"], lots=lots, price=price, sym=sym,
                        positions=pos, digits=digits)
-    how = "automatique (trade À PRENDRE)" if mode == "auto" else "depuis le bouton"
+    how = "automatique" if mode == "auto" else "depuis le bouton"
     return "\n".join([
         f"⚡ *Exécuté sur le compte démo* · {how}",
         f"{'🟢 BUY' if lng else '🔴 SELL'} {sym} · {n} × {lots:g} lot à {px(price)}",
         f"✋ SL : {pxr(sl)} · 🎯 TP : " + " / ".join(pxr(p["tp"]) for p in pos),
-        f"Risque : {n} × {lots * contract * dist:.0f} $ = {n * lots * contract * dist:.0f} $ "
+        f"Risque au SL : {n * lots * contract * dist:.0f} $ "
         f"(solde démo {float(info.get('balance', 0)):,.0f} $)".replace(",", " "),
         f"_{ref}_",
     ])
 
 
-def demo_auto(cfg, state, tid, dec):
-    """Exécution automatique d'un trade qui vient d'être envoyé, si son niveau est dans `auto_niveaux`."""
+AUTO_BLOCKED = ("NUIT", "NEWS", "RISQUE", "TAILLE", "TM")  # nuit, annonce ou risque : jamais en automatique
+
+
+def demo_wants(cfg, t, dec):
+    """Vrai si ce trade doit partir tout seul : note Claude dans `auto_niveaux`, ou assez de stratégies d'accord."""
     d = demo_cfg(cfg)
-    if not (demo_on(cfg) and d["execution_auto"] and dec in d["auto_niveaux"]):
+    if not d["execution_auto"] or dec in AUTO_BLOCKED:
+        return False
+    return dec in d["auto_niveaux"] or sum(bool(v) for v in (t.get("votes") or [])) >= int(d["auto_votes"])
+
+
+def demo_auto(cfg, state, tid, t, dec):
+    """Exécution automatique d'un trade qui vient d'être enregistré."""
+    if not (demo_on(cfg) and demo_wants(cfg, t, dec)):
         return
     msg = demo_execute(cfg, state, tid, "auto")
     print("Démo : " + msg.replace("*", "").replace("_", "").split("\n")[0])
@@ -1168,7 +1185,7 @@ def demo_status(cfg, state):
     lines = [f"⚡ *Compte démo* {info.get('broker', '')} · {info.get('server', '')}",
              f"Solde {float(info.get('balance', 0)):,.2f} $ · équité {float(info.get('equity', 0)):,.2f} $".replace(",", " "),
              f"Auto : {'✅ ' + ', '.join(d['auto_niveaux']) if d['execution_auto'] else '❌'} · bouton : {'✅' if d['bouton_execution'] else '❌'} · "
-             f"{d['positions']} position(s) · {d['risque_pourcent_par_position']:g} % par position",
+             f"{d['positions']} position(s) · {d['lot_par_palier']:g} lot par {d['palier_usd']:g} $ · auto dès {d['auto_votes']}/5",
              f"Positions {sym} ouvertes : {len(pos)}"]
     for p in pos:
         lines.append(f"• {'BUY' if 'BUY' in str(p.get('type')) else 'SELL'} {p.get('volume')} à {p.get('openPrice')} · "
@@ -2233,7 +2250,7 @@ Le signal vient d'une de ces six méthodes (indiquée dans le message) ; juge-le
 - Order block (SMC) : vérifie que la cassure de structure (BOS/CHoCH) est nette, que l'impulsion a laissé un FVG, que le bloc est frais (1er retour), que le prix est en zone discount pour un achat (premium pour une vente) et qu'aucune liquidité évidente (égaux hauts/bas) ne reste à prendre juste derrière le SL.
 - ICT : vérifie que la liquidité prise est évidente (plus haut/bas de la veille ou du range Asie de préférence), que la mèche du sweep est franche et rejetée, que le MSS se fait avec un vrai déplacement (grandes bougies) et laisse un FVG net, que l'entrée est en zone premium pour une vente (discount pour un achat) et pendant une killzone, et qu'il reste de la liquidité opposée à viser pour les TP.
 - Carnet d'ordre : vérifie que le mur est proche, que le prix le respecte (absorption) et que le delta confirme ; rappelle-toi que les murs peuvent être retirés (spoofing) et que le carnet de PAXG (or tokenisé sur Kraken) est moins profond que le vrai marché de l'or : la structure du graphique doit aller dans le même sens.
-Tu reçois le graphique, l'analyse du soir (le plan préparé la veille : un trade qui le contredit doit avoir une très bonne raison), les niveaux clés avec leur distance en R, les indicateurs, les annonces, les titres de presse récents sur l'or, le résultat de la « Time Machine » (simulation Monte Carlo des prochaines heures et historique des signaux passés) et les 40 dernières bougies.
+Tu reçois (parfois) le graphique, l'analyse du soir (le plan préparé la veille : un trade qui le contredit doit avoir une très bonne raison), les niveaux clés avec leur distance en R, les indicateurs, les annonces, les titres de presse récents sur l'or, le résultat de la « Time Machine » (simulation Monte Carlo des prochaines heures et historique des signaux passés) et les 40 dernières bougies.
 Les titres de presse sont des pistes, pas des faits : ne t'appuie pas sur un titre seul. La Time Machine est une simulation, pas une prédiction : utilise-la comme un contrôle de réalité (si le SL sort plus souvent que le TP1, sois plus exigeant).
 Donne une NOTE de 1 à 10 à la QUALITÉ DU TRADE proposé (pas à ta certitude) : un mauvais trade dont tu es sûr qu'il est mauvais a une note basse.
 - 10 : configuration exceptionnelle, tout est aligné (tendance, niveau, déclencheur, volume, session), champ libre d'au moins 2R, aucune objection.
@@ -2261,13 +2278,13 @@ f"Entrée {px(t['entry'])} · SL {px(t['sl0'])} (risque {t['risk']:.2f} $ = 1R) 
         f"Contexte de marché :\n{context}"
     )
     content = []
-    if png:
+    if png and cfg.get("ai_send_chart", False):  # image coûteuse en tokens ; les bougies et niveaux sont déjà en texte
         import base64
 
         content.append({"type": "image", "source": {"type": "base64", "media_type": "image/png",
                                                      "data": base64.b64encode(png).decode()}})
     content.append({"type": "text", "text": trade_txt})
-    verdict, err = call_claude(cfg, SYSTEM_PROMPT, content, 1500, need="note")
+    verdict, err = call_claude(cfg, SYSTEM_PROMPT, content, cfg.get("ai_max_tokens", 600), need="note")
     if verdict is None:
         return None, err
     note = int(round(float(verdict["note"])))
@@ -2283,7 +2300,9 @@ def call_claude(cfg, system, content, max_tokens, need):
     key = (os.getenv("ANTHROPIC_API_KEY") or "").strip()
     if not key:
         return None, "clé ANTHROPIC_API_KEY absente"
-    body = json.dumps({"model": cfg.get("ai_model", "claude-sonnet-5-5"), "max_tokens": max_tokens, "system": system,
+    # prompt système mis en cache : relu à ~5 % du prix tant qu'il revient dans les 5 minutes
+    sys_blocks = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
+    body = json.dumps({"model": cfg.get("ai_model", "claude-sonnet-5-5"), "max_tokens": max_tokens, "system": sys_blocks,
                        "messages": [{"role": "user", "content": content}]}).encode()
     req = urllib.request.Request(
         "https://api.anthropic.com/v1/messages", data=body,
@@ -2658,11 +2677,10 @@ def add_followed(state, tf, t, dec, checked):
     state["decisions"][tid] = dec
     if dec in SENT_DECISIONS or dec in FILTERED_DECISIONS:
         state.setdefault("suivis", {})[tid] = dict(tf=tf, dec=dec, checked=checked.isoformat(), trade=_trade_to_json(t))
-        if dec in SENT_DECISIONS:
-            try:
-                demo_auto(cfg_now(), state, tid, dec)
-            except Exception as e:  # noqa: BLE001
-                print(f"Démo : exécution auto impossible ({e})")
+        try:
+            demo_auto(cfg_now(), state, tid, t, dec)
+        except Exception as e:  # noqa: BLE001
+            print(f"Démo : exécution auto impossible ({e})")
 
 
 def follow_trades(df5, cfg, state, source):
@@ -3250,7 +3268,8 @@ def run_once(cfg, state):
             state["last"] = {}  # nouvelle source de prix : on repart des bougies à venir, sans renvoyer le passé
         send(
             "🆕 *Bot XAUUSD mis à jour (v3.5)*\n"
-            "• ⚡ Compte démo PU Prime (MetaApi) : exécution automatique des trades À PRENDRE (9-10/10)\n"
+            "• ⚡ Compte démo PU Prime (MetaApi) : exécution automatique des trades 5/5 (hors nuit) et À PRENDRE\n"
+            "• Lot par position : 0,01 par tranche de 2000 $ de solde (0,50 à 100 000 $)\n"
             "• ⚡ Bouton « Exécuter sur démo » sous chaque trade : exécution immédiate\n"
             "• Break-even après TP1, SL au TP1 après TP2, positions fermées quand le bot clôt le trade\n"
             "• /demo : solde, positions et réglages du compte démo\n"
@@ -3518,7 +3537,14 @@ def check_commands(cfg, state, wait=0):
     try:
         q = urllib.parse.urlencode({"offset": state.get("tg_offset", 0), "timeout": int(wait),
                                     "allowed_updates": json.dumps(["message", "callback_query"])})
-        with urllib.request.urlopen(f"https://api.telegram.org/bot{token}/getUpdates?{q}", timeout=30 + int(wait)) as r:
+        worker = (cfg.get("worker_url") or "").rstrip("/")
+        if worker:  # boutons rapides : Telegram envoie tout au Worker Cloudflare, on relève sa boîte
+            key = hashlib.sha256(f"lecture:{token}".encode()).hexdigest()
+            req = urllib.request.Request(f"{worker}/updates?{q}",
+                                         headers={"Authorization": f"Bearer {key}", "User-Agent": "bot-xauusd"})
+        else:
+            req = f"https://api.telegram.org/bot{token}/getUpdates?{q}"
+        with urllib.request.urlopen(req, timeout=30 + int(wait)) as r:
             updates = json.loads(r.read().decode()).get("result", [])
     except Exception as e:  # noqa: BLE001
         print(f"Telegram : lecture des commandes impossible ({e})")
@@ -3534,11 +3560,13 @@ def check_commands(cfg, state, wait=0):
             cm = cq.get("message") or {}
             parts = (cq.get("data") or "").split("|", 2)
             if str(cm.get("chat", {}).get("id")) == chat and len(parts) == 3 and parts[0] == "p" and parts[1] in ("0", "1", "3"):
-                tg_call("answerCallbackQuery", {"callback_query_id": cq["id"], "text": "Noté : " + PRIS_TXT[int(parts[1])]})
+                if not cfg.get("worker_url"):  # sinon le Worker a déjà répondu au clic
+                    tg_call("answerCallbackQuery", {"callback_query_id": cq["id"]})
                 record_pris(state, cfg, parts[2], int(parts[1]), cm)
             elif str(cm.get("chat", {}).get("id")) == chat and parts[0] == "x" and len(parts) >= 2:  # ⚡ Exécuter sur démo
                 tid = (cq.get("data") or "")[2:]
-                tg_call("answerCallbackQuery", {"callback_query_id": cq["id"], "text": "⏳ Exécution sur le compte démo…"})
+                if not cfg.get("worker_url"):  # sinon le Worker a déjà répondu au clic
+                    tg_call("answerCallbackQuery", {"callback_query_id": cq["id"], "text": "⏳ Exécution sur le compte démo…"})
                 print(f"Bouton : exécution démo de {tid}")
                 send(demo_execute(cfg, state, tid, "bouton"))
                 if cm.get("message_id"):
@@ -3596,6 +3624,8 @@ def listen(cfg, state):
     while (left := end - time.time()) > 3:
         if check_commands(cfg, state, wait=min(25, int(left))):
             save_state(state)
+        if cfg.get("worker_url"):
+            time.sleep(5)  # le Worker répond tout de suite (pas d'attente longue) : on le relève toutes les 5 s
     save_state(state)
 
 
