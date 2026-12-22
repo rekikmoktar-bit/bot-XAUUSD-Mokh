@@ -940,7 +940,9 @@ DEMO_DEFAULTS = {
     "auto_niveaux": ["PRENDRE"],        # PRENDRE = 9-10/10 ; ajouter "PRESQUE" pour 8/10
     "auto_votes": 5,                    # exécute aussi tout trade avec au moins ce nombre de stratégies d'accord (6 = jamais)
     "bouton_execution": True,           # bouton ⚡ sous chaque trade envoyé
-    "positions": 3,                     # 3 positions (TP1, TP2, TP3) ou 1 position (TP1)
+    "positions": 3,                     # 1 (TP1), 3 (TP1, TP2, TP3) ou 4 (+ une 4e vers TP4)
+    "tp4_r": 4.0,                       # objectif de la 4e position ; au TP3 son SL monte au TP2
+    "perte_max_usd_par_palier": 100.0,  # refus si la perte au SL dépasse ce montant par palier de solde (0 = sans limite)
     "lot_par_palier": 0.01,             # lot de CHAQUE position : 0,01 par tranche de solde (100 000 $ → 0,50)
     "palier_usd": 2000,                 # le lot monte et descend avec le solde
     "max_lots_par_position": 10.0,
@@ -1087,7 +1089,7 @@ def demo_trade(cfg, body):
 
 
 def demo_execute(cfg, state, tid, mode):
-    """Passe le trade `tid` sur le compte démo : 1 ou 3 positions au marché, avec SL et TP du bot.
+    """Passe le trade `tid` sur le compte démo : 1, 3 ou 4 positions au marché, avec SL et TP du bot.
     Retourne le message Telegram (succès ou refus)."""
     d = demo_cfg(cfg)
     name = tid.split("|")
@@ -1118,7 +1120,7 @@ def demo_execute(cfg, state, tid, mode):
         if (t["tp1"] - price) * t["dir"] <= 0 or (price - t["entry"]) * t["dir"] > d["ecart_max_r"] * t["risk"]:
             return (f"🚫 Trade {ref} : le prix ({px(price)}) est déjà parti de plus de {d['ecart_max_r']:g}R vers le TP1 "
                     "(gain:risque trop faible). Rien n'est exécuté.")
-        n = 3 if int(d["positions"]) >= 3 else 1
+        n = 4 if int(d["positions"]) >= 4 else 3 if int(d["positions"]) == 3 else 1
         contract = float(spec.get("contractSize") or cfg.get("oz_per_lot", 100))
         step = float(spec.get("volumeStep") or 0.01)
         vmin = float(spec.get("minVolume") or step)
@@ -1130,16 +1132,24 @@ def demo_execute(cfg, state, tid, mode):
         lots = round(float(lots), 4)
         if lots < vmin - 1e-9:
             return f"🚫 Trade {ref} : solde démo {balance:.0f} $ trop petit pour {vmin:g} lot."
+        cap = float(d["perte_max_usd_par_palier"])
+        loss = n * (dist + 0.40) * contract * float(d["lot_par_palier"])  # perte au SL pour un palier, spread compris
+        if cap > 0 and loss > cap:
+            return (f"🚫 Trade {ref} : SL trop loin pour {n} positions ({loss:.0f} $ de perte par palier, "
+                    f"maximum {cap:.0f} $). Rien n'est exécuté.")
         tag = f"XB{zlib.crc32(tid.encode()):08x}"
         if any(tag in str(p.get("comment", "")) for p in (mapi(cfg, "GET", "/positions") or [])):
             return f"ℹ️ Trade {ref} déjà ouvert sur le compte démo."
-        tps = [t["tp1"], t["tp2"], t["tp3"] if t.get("has_tp3", True) else t["tp2"]][:n]
+        tps = [t["tp1"], t["tp2"], t["tp3"] if t.get("has_tp3", True) else t["tp2"],
+               t["entry"] + t["dir"] * float(d["tp4_r"]) * t["risk"]][:n]
         pos = []
         for k, tp in enumerate(tps):
             res = demo_trade(cfg, {"actionType": "ORDER_TYPE_BUY" if lng else "ORDER_TYPE_SELL", "symbol": sym, "volume": lots,
                                    "stopLoss": round(sl, digits), "takeProfit": round(tp, digits),
                                    "comment": f"{tag} {k + 1}/{n}"})
             pos.append(dict(id=str(res.get("positionId") or res.get("orderId") or ""), tp=round(tp, digits)))
+            if k == 3:
+                pos[-1]["sl_apres_tp3"] = round(t["tp2"], digits)
     except DemoError as e:
         if "pos" in locals() and pos:
             trades[tid] = dict(mode=mode, t=pd.Timestamp.now(tz="UTC").isoformat(), dir=t["dir"], lots=lots,
@@ -1202,6 +1212,17 @@ def demo_follow(cfg, state, tid, ev):
             send(f"⚡ Compte démo : SL déplacé à {pxr(new_sl)} sur {len(mine)} position(s) encore ouverte(s).")
     elif ev["type"] == "exit":
         tr["fini"] = True
+        if ev.get("kind") == "tp3" and d["suivre_sl_du_bot"]:
+            # la 4e position reste ouverte vers TP4 ; son SL monte au TP2 (si refusé, elle est fermée comme les autres)
+            for p in [p for p in mine if p.get("sl_apres_tp3")]:
+                try:
+                    demo_trade(cfg, {"actionType": "POSITION_MODIFY", "positionId": p["id"],
+                                     "stopLoss": p["sl_apres_tp3"], "takeProfit": p["tp"]})
+                    mine.remove(p)
+                    send(f"⚡ Compte démo : TP3 touché, la 4e position continue vers {pxr(p['tp'])} "
+                         f"(SL à {pxr(p['sl_apres_tp3'])}).")
+                except DemoError as e:
+                    print(f"Démo : 4e position {p['id']} non gardée ({e})")
         if d["fermer_a_la_fin_du_bot"] and mine:
             ok = 0
             for p in mine:
@@ -3276,7 +3297,7 @@ def run_carnet(cfg, state, cadre=None):
     add_followed(state, tf, t, dec, t["opened"])
 
 
-BOT_VERSION = "3.5-demo"
+BOT_VERSION = "3.6-tp4"
 
 
 def load_cadre(cfg):
