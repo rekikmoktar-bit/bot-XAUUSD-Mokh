@@ -1,0 +1,34 @@
+name: Sonde MT5
+on:
+  push:
+    branches: [sonde-mt5]
+jobs:
+  mt5:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install MetaTrader5
+      - name: Installer MT5 (installateur officiel MetaQuotes)
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://download.mql5.com/cdn/web/metaquotes.software.corp/mt5/mt5setup.exe -OutFile $env:RUNNER_TEMP\mt5setup.exe
+          Start-Process $env:RUNNER_TEMP\mt5setup.exe -ArgumentList '/auto'
+          $exe = "C:\Program Files\MetaTrader 5\terminal64.exe"
+          foreach ($i in 1..60) { if (Test-Path $exe) { break }; Start-Sleep 5 }
+          Write-Host "installé : $(Test-Path $exe)"
+          Start-Sleep 30
+      - name: Démarrer MT5 depuis Python
+        shell: python
+        run: |
+          import MetaTrader5 as mt5
+          ok = mt5.initialize(r"C:\Program Files\MetaTrader 5\terminal64.exe", timeout=120000)
+          print("initialize:", ok, mt5.last_error())
+          print("version:", mt5.version())
+          t = mt5.terminal_info()
+          print("connecté:", getattr(t, "connected", None), "trading autorisé:", getattr(t, "trade_allowed", None))
+          ok = mt5.login(1, password="x", server="PUPrime-Demo", timeout=60000)
+          print("login factice PUPrime-Demo:", ok, mt5.last_error())
+          mt5.shutdown()
