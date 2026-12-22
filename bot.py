@@ -927,15 +927,15 @@ def record_pris(state, cfg, tid, n, msg):
         print(f"Trade {tid} : {PRIS_LABEL[n]}")
 
 
-# ───────────────────────────── compte démo PU Prime : exécution des trades (MetaApi) ─────────────────────────────
+# ───────────────────────────── compte démo PU Prime : exécution des trades (Brokersocket) ─────────────────────────────
 # Tout est réglé dans le bloc "demo" de config.json ; les autres réglages du bot ne changent pas.
 #   • exécution automatique : les trades « À PRENDRE » (9-10/10) sont passés tout seuls sur le compte démo ;
 #   • bouton « ⚡ Exécuter sur démo » sous chaque trade : exécution immédiate, quel que soit le niveau du trade.
-# Le compte MT5 démo PU Prime est relié à MetaApi (service cloud : le bot tourne sur GitHub, sans Windows ni MT5 ouvert).
-# Secrets GitHub : METAAPI_TOKEN (jeton MetaApi) et METAAPI_ACCOUNT_ID (identifiant du compte dans MetaApi).
+# Le compte MT5 démo PU Prime est relié à Brokersocket (service cloud : le bot tourne sur GitHub, sans Windows ni MT5 ouvert).
+# Secrets GitHub : BROKERSOCKET_API_KEY (clé API) et BROKERSOCKET_ACCOUNT_ID (identifiant du compte dans Brokersocket).
 # Garde-fou : le bot refuse de passer un ordre si le compte n'est pas un compte DÉMO.
 DEMO_DEFAULTS = {
-    "actif": False,                     # interrupteur général (true quand les secrets MetaApi sont en place)
+    "actif": False,                     # interrupteur général (true quand les secrets Brokersocket sont en place)
     "execution_auto": True,             # exécuter tout seul les trades des niveaux ci-dessous
     "auto_niveaux": ["PRENDRE"],        # PRENDRE = 9-10/10 ; ajouter "PRESQUE" pour 8/10
     "auto_votes": 5,                    # exécute aussi tout trade avec au moins ce nombre de stratégies d'accord (6 = jamais)
@@ -945,7 +945,6 @@ DEMO_DEFAULTS = {
     "palier_usd": 2000,                 # le lot monte et descend avec le solde
     "max_lots_par_position": 10.0,
     "symbole": "XAUUSD",                # si le symbole n'existe pas (ex. XAUUSD.s), le bot cherche XAUUSD* tout seul
-    "region": "london",                 # région MetaApi du compte (london, new-york, singapore…)
     "ecart_max_r": 0.5,                 # refus si le prix est déjà parti de plus de 0,5R vers le TP1
     "age_max_minutes": 240,             # bouton refusé si le trade a plus de 4 h
     "suivre_sl_du_bot": True,           # break-even après TP1, SL au TP1 après TP2 (comme le suivi du bot)
@@ -965,7 +964,7 @@ def demo_cfg(cfg):
 
 def demo_on(cfg):
     d = demo_cfg(cfg)
-    return bool(d["actif"] and os.getenv("METAAPI_TOKEN") and os.getenv("METAAPI_ACCOUNT_ID"))
+    return bool(d["actif"] and os.getenv("BROKERSOCKET_API_KEY") and os.getenv("BROKERSOCKET_ACCOUNT_ID"))
 
 
 def demo_context(cfg, state):
@@ -981,14 +980,15 @@ class DemoError(Exception):
     pass
 
 
-def mapi(cfg, method, path, body=None, timeout=40):
-    """Appel REST MetaApi (compte MT5 dans le cloud)."""
-    d = demo_cfg(cfg)
-    acc = os.getenv("METAAPI_ACCOUNT_ID", "").strip()
-    url = f"https://mt-client-api-v1.{d['region']}.agiliumtrade.ai/users/current/accounts/{acc}{path}"
-    req = urllib.request.Request(url, method=method, data=json.dumps(body).encode() if body is not None else None,
-                                 headers={"auth-token": os.getenv("METAAPI_TOKEN", "").strip(),
-                                          "Content-Type": "application/json", "Accept": "application/json"})
+def bs_call(method, path, body=None, key=None, timeout=40):
+    """Appel REST Brokersocket (compte MT5 dans le cloud). `key` = clé d'idempotence : le même ordre ne part jamais deux fois."""
+    acc = os.getenv("BROKERSOCKET_ACCOUNT_ID", "").strip()
+    headers = {"Authorization": "Bearer " + os.getenv("BROKERSOCKET_API_KEY", "").strip(),
+               "Content-Type": "application/json", "Accept": "application/json", "User-Agent": "bot-xauusd"}
+    if key:
+        headers["Idempotency-Key"] = key
+    req = urllib.request.Request(f"https://api.brokersocket.com/v1/accounts/{acc}{path}", method=method,
+                                 data=json.dumps(body).encode() if body is not None else None, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             txt = r.read().decode()
@@ -996,12 +996,55 @@ def mapi(cfg, method, path, body=None, timeout=40):
     except urllib.error.HTTPError as e:
         msg = e.read().decode(errors="ignore")[:300]
         try:
-            msg = json.loads(msg).get("message", msg)
+            j = json.loads(msg)
+            msg = f"{j.get('error', '')} {j.get('message', '')}".strip() or msg
         except Exception:  # noqa: BLE001
             pass
-        raise DemoError(f"MetaApi {e.code} : {msg}") from None
+        raise DemoError(f"Brokersocket {e.code} : {msg}") from None
     except Exception as e:  # noqa: BLE001
-        raise DemoError(f"MetaApi injoignable ({e})") from None
+        raise DemoError(f"Brokersocket injoignable ({e})") from None
+
+
+def _positions():
+    return [dict(id=str(p["ticket"]), symbol=p.get("symbol"), type=str(p.get("type", "")).upper(), volume=p.get("volume"),
+                 openPrice=p.get("price_open"), stopLoss=p.get("sl"), takeProfit=p.get("tp"), comment=p.get("comment", ""),
+                 profit=p.get("profit") or 0) for p in (bs_call("GET", "/positions") or [])]
+
+
+def mapi(cfg, method, path, body=None, timeout=40):
+    """Les quelques opérations dont le bot a besoin, traduites vers l'API Brokersocket."""
+    if path == "/account-information":
+        a = bs_call("GET", "") or {}
+        return dict(type=a.get("trade_mode", ""), server=a.get("server", ""), broker=a.get("company", ""),
+                    balance=a.get("balance", 0), equity=a.get("equity", 0))
+    if path == "/positions":
+        return _positions()
+    if path == "/symbols":
+        return [x.get("name") or x.get("symbol") if isinstance(x, dict) else x for x in (bs_call("GET", "/symbols") or [])]
+    if path.endswith("/specification"):
+        x = bs_call("GET", path[: -len("/specification")]) or {}
+        return dict(contractSize=x.get("contract_size"), volumeStep=x.get("volume_step"), minVolume=x.get("volume_min"),
+                    maxVolume=x.get("volume_max"), digits=x.get("digits"))
+    if path.endswith("/current-price"):
+        return bs_call("GET", path[: -len("/current-price")] + "/tick")
+    kind = body["actionType"]
+    if kind.startswith("ORDER_TYPE_"):
+        res = bs_call("POST", "/orders", dict(symbol=body["symbol"], type=kind.rsplit("_", 1)[1].lower(), volume=body["volume"],
+                                              sl=body["stopLoss"], tp=body["takeProfit"], comment=body["comment"]),
+                      key=body["comment"].replace(" ", "-").replace("/", "-"))
+    elif kind == "POSITION_MODIFY":
+        res = bs_call("PATCH", f"/positions/{body['positionId']}", dict(sl=body["stopLoss"], tp=body["takeProfit"]),
+                      key=f"sl-{body['positionId']}-{body['stopLoss']}")
+    else:  # POSITION_CLOSE_ID
+        vol = next((p["volume"] for p in _positions() if p["id"] == str(body["positionId"])), None)
+        if vol is None:
+            raise DemoError("position déjà fermée")
+        res = bs_call("POST", f"/positions/{body['positionId']}/close", dict(volume=vol), key=f"close-{body['positionId']}")
+    res = res or {}
+    result = res.get("result") or {}
+    if res.get("state") not in ("completed", "placed", "partial"):
+        return dict(stringCode=str(res.get("state", "?")), message=res.get("message", ""))
+    return dict(stringCode="TRADE_RETCODE_DONE", positionId=result.get("position") or result.get("order"))
 
 
 def demo_account(cfg):
@@ -1050,7 +1093,7 @@ def demo_execute(cfg, state, tid, mode):
     name = tid.split("|")
     ref = f"{name[0]} · {METHOD_LABEL.get(name[1], 'Confluence Pro') if len(name) == 3 else 'Confluence Pro'} du {hhmm(pd.Timestamp(name[-1]))}"
     if not demo_on(cfg):
-        return "⚠️ Compte démo non configuré : mets `\"actif\": true` dans le bloc `demo` de config.json et ajoute les secrets METAAPI_TOKEN et METAAPI_ACCOUNT_ID."
+        return "⚠️ Compte démo non configuré : mets `\"actif\": true` dans le bloc `demo` de config.json et ajoute les secrets BROKERSOCKET_API_KEY et BROKERSOCKET_ACCOUNT_ID."
     trades = state.setdefault("demo", {}).setdefault("trades", {})
     if tid in trades:
         return f"ℹ️ Trade {ref} déjà exécuté sur le compte démo."
@@ -1174,7 +1217,7 @@ def demo_status(cfg, state):
     """Réponse à /demo : état du compte démo et des positions."""
     if not demo_on(cfg):
         return ("⚡ Compte démo : *désactivé*. Mets `\"actif\": true` dans le bloc `demo` de config.json et ajoute les secrets "
-                "METAAPI_TOKEN et METAAPI_ACCOUNT_ID.")
+                "BROKERSOCKET_API_KEY et BROKERSOCKET_ACCOUNT_ID.")
     d = demo_cfg(cfg)
     try:
         info = demo_account(cfg)
@@ -3268,7 +3311,7 @@ def run_once(cfg, state):
             state["last"] = {}  # nouvelle source de prix : on repart des bougies à venir, sans renvoyer le passé
         send(
             "🆕 *Bot XAUUSD mis à jour (v3.5)*\n"
-            "• ⚡ Compte démo PU Prime (MetaApi) : exécution automatique des trades 5/5 (hors nuit) et À PRENDRE\n"
+            "• ⚡ Compte démo PU Prime (Brokersocket) : exécution automatique des trades 5/5 (hors nuit) et À PRENDRE\n"
             "• Lot par position : 0,01 par tranche de 2000 $ de solde (0,50 à 100 000 $)\n"
             "• ⚡ Bouton « Exécuter sur démo » sous chaque trade : exécution immédiate\n"
             "• Break-even après TP1, SL au TP1 après TP2, positions fermées quand le bot clôt le trade\n"

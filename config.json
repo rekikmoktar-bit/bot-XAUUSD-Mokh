@@ -117,7 +117,6 @@
     "palier_usd": 2000,
     "max_lots_par_position": 10.0,
     "symbole": "XAUUSD",
-    "region": "london",
     "ecart_max_r": 0.5,
     "age_max_minutes": 240,
     "suivre_sl_du_bot": true,

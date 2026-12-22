@@ -75,11 +75,11 @@ Deux modes, en même temps :
 Comment l'ordre est passé : 3 positions (TP1, TP2, TP3) au marché, avec le SL du bot. Lot de chaque position : 0,01 par tranche de 2000 $ de solde (100 000 $ → 3 × 0,50), à la hausse comme à la baisse. Le SL passe au break-even après TP1, puis au niveau du TP1 après TP2. Quand le bot clôt le trade, les positions encore ouvertes sont fermées. L'ordre est refusé si le trade est terminé, si le TP1 est déjà touché, si le prix est parti de plus de 0,5R vers le TP1 ou si le signal a plus de 4 h. **Le bot refuse tout compte qui n'est pas un compte DÉMO.**
 
 Mise en place (une seule fois) :
-1. Ouvre un compte **démo MT5** chez PU Prime et garde le login, le mot de passe et le serveur (ex. PUPrime-Demo).
-2. Crée un compte sur **app.metaapi.cloud**. Ajoute ton compte MT5 (login, mot de passe, serveur) et note son **ID** ainsi que sa **région** (london, new-york…). MetaApi peut être payant (environ 9 $/mois en haute fiabilité).
-3. Récupère ton **jeton API** sur app.metaapi.cloud/token.
-4. Dans GitHub : **Settings → Secrets and variables → Actions → New repository secret**. Ajoute `METAAPI_TOKEN` (le jeton) et `METAAPI_ACCOUNT_ID` (l'ID du compte).
-5. Dans `config.json`, bloc `demo` : mets `"actif": true` et la bonne `"region"`. Envoie ensuite **/demo** au bot pour vérifier.
+1. Ouvre un compte **démo MT5** chez PU Prime.
+2. Sur **brokersocket.com**, connecte ce compte (serveur PUPrime-Demo, essai démo gratuit 30 jours sans carte, puis environ 9 $/mois).
+3. Crée une **clé API** (menu API key) et note l'identifiant du compte (`acc_…`).
+4. Dans GitHub : **Settings → Secrets and variables → Actions**, ajoute `BROKERSOCKET_API_KEY` et `BROKERSOCKET_ACCOUNT_ID`.
+5. Envoie **/demo** au bot pour vérifier.
 
 | Réglage du bloc `demo` | Rôle |
 |---|---|
@@ -88,7 +88,7 @@ Mise en place (une seule fois) :
 | `bouton_execution` | bouton ⚡ sous chaque trade |
 | `positions` | 3 (TP1, TP2, TP3) ou 1 (TP1) |
 | `lot_par_palier`, `palier_usd`, `max_lots_par_position` | taille de chaque position : 0,01 lot par 2000 $ |
-| `symbole`, `region` | symbole de l'or chez le broker (trouvé tout seul si c'est XAUUSD.s par exemple), région MetaApi |
+| `symbole` | symbole de l'or chez le broker (trouvé tout seul si c'est XAUUSD.s par exemple) |
 | `ecart_max_r`, `age_max_minutes` | refus si le prix est déjà trop parti ou si le signal est trop vieux |
 | `suivre_sl_du_bot`, `fermer_a_la_fin_du_bot` | break-even / SL au TP1, fermeture à la fin du trade du bot |
 | `ecoute_secondes` | temps d'écoute de Telegram après chaque passage, pour un bouton exécuté en quelques secondes |
