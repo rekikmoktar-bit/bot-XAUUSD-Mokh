@@ -72,7 +72,7 @@ Deux modes, en même temps :
 - **Automatique** : chaque trade **5/5** (hors nuit, annonces et risque bloqué), même noté bas par Claude, et chaque trade **À PRENDRE (9-10/10)** est passé tout seul sur le compte démo ; un message ⚡ le confirme.
 - **Bouton « ⚡ Exécuter sur démo »** sous chaque trade envoyé (même 8/10, 7/10 ou non validé) : exécution immédiate. Le bot écoute Telegram entre ses passages, donc l'exécution prend quelques secondes en général, et 5 minutes au pire.
 
-Comment l'ordre est passé : 3 positions (TP1, TP2, TP3) au marché, avec le SL du bot. Lot de chaque position : 0,01 par tranche de 2000 $ de solde (100 000 $ → 3 × 0,50), à la hausse comme à la baisse. Le SL passe au break-even après TP1, puis au niveau du TP1 après TP2. Quand le bot clôt le trade, les positions encore ouvertes sont fermées. L'ordre est refusé si le trade est terminé, si le TP1 est déjà touché, si le prix est parti de plus de 0,5R vers le TP1 ou si le signal a plus de 4 h. **Le bot refuse tout compte qui n'est pas un compte DÉMO.**
+Comment l'ordre est passé : 4 positions (TP1, TP2, TP3, TP4 à 4R ; au TP3 le SL de la 4e monte au TP2 ; refus si la perte au SL dépasse 100 $ par palier) au marché, avec le SL du bot. Lot de chaque position : 0,01 par tranche de 2000 $ de solde (100 000 $ → 3 × 0,50), à la hausse comme à la baisse. Le SL passe au break-even après TP1, puis au niveau du TP1 après TP2. Quand le bot clôt le trade, les positions encore ouvertes sont fermées. L'ordre est refusé si le trade est terminé, si le TP1 est déjà touché, si le prix est parti de plus de 0,5R vers le TP1 ou si le signal a plus de 4 h. **Le bot refuse tout compte qui n'est pas un compte DÉMO.**
 
 Mise en place (une seule fois) :
 1. Ouvre un compte **démo MT5** chez PU Prime.
@@ -86,7 +86,7 @@ Mise en place (une seule fois) :
 | `actif` | interrupteur général |
 | `execution_auto`, `auto_niveaux`, `auto_votes` | exécution automatique ; `["PRENDRE"]` = 9-10/10 ; `auto_votes` 5 = tous les trades 5/5 (mets 3 pour 3/5 et plus) |
 | `bouton_execution` | bouton ⚡ sous chaque trade |
-| `positions` | 3 (TP1, TP2, TP3) ou 1 (TP1) |
+| `positions` | 4 (TP1 à TP4), 3 (TP1, TP2, TP3) ou 1 (TP1) |
 | `lot_par_palier`, `palier_usd`, `max_lots_par_position` | taille de chaque position : 0,01 lot par 2000 $ |
 | `symbole` | symbole de l'or chez le broker (trouvé tout seul si c'est XAUUSD.s par exemple) |
 | `ecart_max_r`, `age_max_minutes` | refus si le prix est déjà trop parti ou si le signal est trop vieux |
