@@ -2540,5 +2540,12 @@
   "symbole": "XAUUSD.s"
  },
  "news_chiffres": {},
- "news_fait": "2026-12-23T13:30:00+00:00"
+ "news_fait": "2026-12-23T13:30:00+00:00",
+ "ftmo": {
+  "trades": {},
+  "jour": {
+   "date": "2026-12-23",
+   "solde": 10000.0
+  }
+ }
 }
