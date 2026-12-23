@@ -124,5 +124,22 @@
     "suivre_sl_du_bot": true,
     "fermer_a_la_fin_du_bot": true,
     "ecoute_secondes": 180
+  },
+  "ftmo": {
+    "actif": true,
+    "execution_auto": true,
+    "auto_niveaux": [
+      "PRENDRE"
+    ],
+    "auto_votes": 5,
+    "bouton_execution": true,
+    "positions": 4,
+    "lot": 0.01,
+    "solde_initial": 10000,
+    "perte_max_signal_usd": 100,
+    "stop_jour_usd": 200,
+    "limite_jour_usd": 300,
+    "fermeture_jour_usd": 280,
+    "limite_totale_usd": 900
   }
 }
