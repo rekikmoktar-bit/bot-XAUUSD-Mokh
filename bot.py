@@ -3937,6 +3937,14 @@ def main():
     if "--test" in args:
         run_test(json.load(open(CONFIG_FILE)), state)
         return
+    if "--ftmo" in args:  # vérification de la connexion FTMO : lecture seule, aucun ordre
+        cfg = json.load(open(CONFIG_FILE))
+        msg = ftmo_status(cfg, state)
+        ok = msg.startswith("🏆 *FTMO Challenge*")
+        send(("✅ *Connexion FTMO vérifiée*\n" if ok else "❌ *Connexion FTMO impossible*\n") + msg)
+        print("FTMO : connexion OK" if ok else "FTMO : " + msg)
+        save_state(state)
+        sys.exit(0 if ok else 1)
     if "--bilan" in args:
         maybe_weekly_report(state, json.load(open(CONFIG_FILE)), force=True)
         return
