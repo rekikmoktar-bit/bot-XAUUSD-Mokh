@@ -1235,7 +1235,14 @@ def ftmo_done(tid):
 
 
 def ftmo_account(cfg):
-    info = mapi(cfg, "GET", "/account-information") or {}
+    for attempt in range(3):  # juste après une reconnexion, le solde peut arriver vide
+        info = mapi(cfg, "GET", "/account-information") or {}
+        if info.get("balance") is not None and info.get("equity") is not None:
+            break
+        if attempt < 2:
+            time.sleep(5)
+    else:
+        raise DemoError("solde du compte momentanément indisponible chez Brokersocket")
     name = f"{info.get('server', '')} {info.get('broker', '')}"
     if "FTMO" not in name.upper():
         raise DemoError(f"ce compte n'est pas un compte FTMO ({name.strip() or '?'}) : AUCUN ordre passé")
@@ -1359,6 +1366,7 @@ def ftmo_guard(cfg, state):
     try:
         with ftmo_account_env():
             info = ftmo_account(cfg)
+            f["echecs"] = 0
             day_loss = ftmo_day_loss(f, info)
             total = d["solde_initial"] - float(info.get("equity", 0))
             if day_loss < d["fermeture_jour_usd"] and total < d["limite_totale_usd"]:
@@ -1370,7 +1378,10 @@ def ftmo_guard(cfg, state):
             send(f"⛔ *FTMO : protection déclenchée* (jour -{max(day_loss, 0):.0f} $, total -{max(total, 0):.0f} $). "
                  f"{len(mine)} position(s) fermée(s).")
     except DemoError as e:
-        send(f"⚠️ FTMO : surveillance des limites impossible ({e}). Vérifie ton compte.")
+        f["echecs"] = f.get("echecs", 0) + 1
+        print(f"FTMO : surveillance impossible ({e}), échec {f['echecs']}")
+        if f["echecs"] == 2:  # un seul message, et seulement si la panne dure
+            send(f"⚠️ FTMO : surveillance des limites impossible depuis 2 passages ({e}). Vérifie ton compte.")
 
 
 def ftmo_status(cfg, state):
