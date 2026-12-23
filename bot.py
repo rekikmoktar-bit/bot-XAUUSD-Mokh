@@ -36,6 +36,7 @@ Secrets (variables d'environnement) : TELEGRAM_TOKEN, TELEGRAM_CHAT_ID, ANTHROPI
 Ce n'est pas un conseil financier. Testez avant de risquer de l'argent réel.
 """
 
+import contextlib
 import hashlib
 import json
 import os
@@ -869,6 +870,8 @@ def pris_keyboard(tid, choice=None, exec_btn=True):
     cfg = DEMO["cfg"]
     if exec_btn and cfg and demo_on(cfg) and demo_cfg(cfg)["bouton_execution"]:
         rows.append([{"text": "✅ Exécuté sur démo" if demo_done(tid) else "⚡ Exécuter sur démo", "callback_data": f"x|{tid}"}])
+    if exec_btn and cfg and ftmo_on(cfg) and ftmo_cfg(cfg)["bouton_execution"]:
+        rows.append([{"text": "✅ Exécuté sur FTMO" if ftmo_done(tid) else "🏆 Exécuter sur FTMO", "callback_data": f"f|{tid}"}])
     return {"inline_keyboard": rows}
 
 
@@ -1169,6 +1172,218 @@ def demo_execute(cfg, state, tid, mode):
     ])
 
 
+# ───────────────────────────── FTMO Challenge : compte séparé (Brokersocket) ─────────────────────────────
+# Réglages dans le bloc "ftmo" de config.json. Secrets GitHub : FTMO_ACCOUNT_ID (identifiant Brokersocket du compte FTMO)
+# et, seulement si la clé diffère de celle de la démo, FTMO_API_KEY. Sans FTMO_ACCOUNT_ID, rien ne change.
+FTMO_DEFAULTS = {
+    "actif": False, "execution_auto": True, "auto_niveaux": ["PRENDRE"], "auto_votes": 5, "bouton_execution": True,
+    "positions": 4, "tp4_r": 4.0,
+    "lot": 0.01,                      # lot FIXE de chaque position (n'augmente jamais)
+    "solde_initial": 10000.0,
+    "perte_max_signal_usd": 100.0,
+    "stop_jour_usd": 200.0,           # plus aucun nouveau trade quand la perte du jour atteint ce montant
+    "limite_jour_usd": 300.0,         # aucun trade qui pourrait dépasser cette perte si tous les SL étaient touchés
+    "fermeture_jour_usd": 280.0,      # positions du bot fermées si la perte du jour atteint ce montant
+    "limite_totale_usd": 900.0,       # même règle sur la perte totale (FTMO : 1 000 $)
+    "symbole": "XAUUSD", "ecart_max_r": 0.5, "age_max_minutes": 240,
+    "suivre_sl_du_bot": True, "fermer_a_la_fin_du_bot": True,
+}
+FTMO_TAG = "FT"
+
+
+def ftmo_cfg(cfg):
+    return {**FTMO_DEFAULTS, **(cfg.get("ftmo") or {})}
+
+
+def ftmo_env():
+    return (os.getenv("FTMO_API_KEY", "").strip() or os.getenv("BROKERSOCKET_API_KEY", "").strip(),
+            os.getenv("FTMO_ACCOUNT_ID", "").strip())
+
+
+def ftmo_on(cfg):
+    key, acc = ftmo_env()
+    # jamais le même compte que la démo
+    return bool(ftmo_cfg(cfg)["actif"] and key and acc and acc != os.getenv("BROKERSOCKET_ACCOUNT_ID", "").strip())
+
+
+@contextlib.contextmanager
+def ftmo_account_env():
+    """Dirige les appels Brokersocket vers le compte FTMO, puis remet le compte démo."""
+    names = ("BROKERSOCKET_API_KEY", "BROKERSOCKET_ACCOUNT_ID")
+    old = {n: os.environ.get(n) for n in names}
+    os.environ.update(dict(zip(names, ftmo_env())))
+    try:
+        yield
+    finally:
+        for n, v in old.items():
+            if v is None:
+                os.environ.pop(n, None)
+            else:
+                os.environ[n] = v
+
+
+def ftmo_state(state):
+    f = state.setdefault("ftmo", {})
+    f.setdefault("trades", {})
+    return f
+
+
+def ftmo_done(tid):
+    return bool(DEMO["state"] and tid in DEMO["state"].get("ftmo", {}).get("trades", {}))
+
+
+def ftmo_account(cfg):
+    info = mapi(cfg, "GET", "/account-information") or {}
+    name = f"{info.get('server', '')} {info.get('broker', '')}"
+    if "FTMO" not in name.upper():
+        raise DemoError(f"ce compte n'est pas un compte FTMO ({name.strip() or '?'}) : AUCUN ordre passé")
+    return info
+
+
+def ftmo_day_loss(f, info):
+    """Perte du jour comme FTMO : solde à minuit (heure de Prague = Paris) moins l'équité actuelle."""
+    day = pd.Timestamp.now(tz="Europe/Paris").strftime("%Y-%m-%d")
+    if f.get("jour", {}).get("date") != day:
+        f["jour"] = dict(date=day, solde=float(info.get("balance", 0)))
+    return f["jour"]["solde"] - float(info.get("equity", 0))
+
+
+def ftmo_open_risk(positions, quote, contract):
+    """Perte supplémentaire si tous les SL des positions ouvertes (même manuelles) étaient touchés."""
+    risk = 0.0
+    for p in positions:
+        sl = float(p.get("stopLoss") or 0)
+        if not sl:
+            raise DemoError("une position ouverte n'a pas de SL : aucun nouveau trade")
+        buy = "BUY" in p["type"] or p["type"] == "0"
+        move = float(quote["bid"]) - sl if buy else sl - float(quote["ask"])
+        risk += max(move, 0.0) * float(p["volume"]) * contract
+    return risk
+
+
+def ftmo_execute(cfg, state, tid, mode):
+    """Passe le trade `tid` sur le compte FTMO, seulement si les limites restent respectées."""
+    d = ftmo_cfg(cfg)
+    if not ftmo_on(cfg):
+        return "⚠️ Compte FTMO non configuré : mets `\"actif\": true` dans le bloc `ftmo` et ajoute le secret FTMO\\_ACCOUNT\\_ID."
+    f = ftmo_state(state)
+    ref = f"{tid.split('|')[0]} du {hhmm(pd.Timestamp(tid.split('|')[-1]))}"
+    if tid in f["trades"]:
+        return f"ℹ️ Trade {ref} déjà exécuté sur FTMO."
+    st = state.get("suivis", {}).get(tid)
+    if not st:
+        return f"🚫 FTMO · trade {ref} terminé ou introuvable."
+    t = _trade_from_json(st["trade"])
+    if t["hit1"]:
+        return f"🚫 FTMO · trade {ref} : TP1 déjà touché, trop tard."
+    if pd.Timestamp.now(tz="UTC") - t["opened"] > pd.Timedelta(minutes=d["age_max_minutes"]):
+        return f"🚫 FTMO · trade {ref} : signal trop vieux."
+    pos = []
+    try:
+        with ftmo_account_env():
+            info = ftmo_account(cfg)
+            sym, spec = demo_symbol({"demo": d}, {"demo": f})
+            q = mapi(cfg, "GET", f"/symbols/{urllib.parse.quote(sym)}/current-price") or {}
+            lng = t["dir"] == 1
+            price = float(q["ask"] if lng else q["bid"])
+            sl = t["stop"]
+            dist = (price - sl) * t["dir"]
+            if dist <= 0 or (t["tp1"] - price) * t["dir"] <= 0 or (price - t["entry"]) * t["dir"] > d["ecart_max_r"] * t["risk"]:
+                return f"🚫 FTMO · trade {ref} : le prix ({px(price)}) a trop bougé. Rien n'est exécuté."
+            n = 4 if int(d["positions"]) >= 4 else 3 if int(d["positions"]) == 3 else 1
+            contract = float(spec.get("contractSize") or cfg.get("oz_per_lot", 100))
+            digits = int(spec.get("digits") or 2)
+            lots = float(d["lot"])
+            loss = n * (dist + 0.40) * contract * lots
+            if loss > d["perte_max_signal_usd"] + 1e-9:
+                return f"🚫 FTMO · trade {ref} : SL trop loin ({loss:.0f} $ de perte, maximum {d['perte_max_signal_usd']:.0f} $)."
+            day_loss = ftmo_day_loss(f, info)
+            if day_loss >= d["stop_jour_usd"]:
+                return f"⛔ FTMO · stop du jour atteint (-{day_loss:.0f} $). Trade {ref} non exécuté."
+            positions = mapi(cfg, "GET", "/positions") or []
+            tag = f"{FTMO_TAG}{zlib.crc32(tid.encode()):08x}"
+            if any(tag in str(p.get("comment", "")) for p in positions):
+                return f"ℹ️ Trade {ref} déjà ouvert sur FTMO."
+            worst = ftmo_open_risk(positions, q, contract) + loss
+            if day_loss + worst > d["limite_jour_usd"]:
+                return f"⛔ FTMO · trade {ref} refusé : il pourrait dépasser la limite du jour ({d['limite_jour_usd']:.0f} $)."
+            if d["solde_initial"] - float(info.get("equity", 0)) + worst > d["limite_totale_usd"]:
+                return f"⛔ FTMO · trade {ref} refusé : il pourrait dépasser la perte totale ({d['limite_totale_usd']:.0f} $)."
+            tps = [t["tp1"], t["tp2"], t["tp3"] if t.get("has_tp3", True) else t["tp2"],
+                   t["entry"] + t["dir"] * float(d["tp4_r"]) * t["risk"]][:n]
+            for k, tp in enumerate(tps):
+                res = demo_trade(cfg, {"actionType": "ORDER_TYPE_BUY" if lng else "ORDER_TYPE_SELL", "symbol": sym, "volume": lots,
+                                       "stopLoss": round(sl, digits), "takeProfit": round(tp, digits),
+                                       "comment": f"{tag} {k + 1}/{n}"})
+                pos.append(dict(id=str(res.get("positionId") or res.get("orderId") or ""), tp=round(tp, digits)))
+                if k == 3:
+                    pos[-1]["sl_apres_tp3"] = round(t["tp2"], digits)
+    except DemoError as e:
+        if pos:
+            f["trades"][tid] = dict(mode=mode, dir=t["dir"], positions=pos, digits=digits)
+        return f"⚠️ FTMO · exécution impossible pour {ref} : {e}" + (f" ({len(pos)} position(s) passée(s))" if pos else "")
+    f["trades"][tid] = dict(mode=mode, t=pd.Timestamp.now(tz="UTC").isoformat(), dir=t["dir"], lots=lots, price=price,
+                            sym=sym, positions=pos, digits=digits)
+    return "\n".join([
+        f"🏆 *Exécuté sur FTMO* · {'automatique' if mode == 'auto' else 'depuis le bouton'}",
+        f"{'🟢 BUY' if lng else '🔴 SELL'} {sym} · {n} × {lots:g} lot à {px(price)}",
+        f"✋ SL : {pxr(sl)} · 🎯 TP : " + " / ".join(pxr(p["tp"]) for p in pos),
+        f"Risque au SL : {n * lots * contract * dist:.0f} $ · perte du jour : {max(day_loss, 0):.0f} $",
+    ])
+
+
+def ftmo_auto(cfg, state, tid, t, dec):
+    d = ftmo_cfg(cfg)
+    if not (ftmo_on(cfg) and d["execution_auto"] and dec not in AUTO_BLOCKED):
+        return
+    if dec in d["auto_niveaux"] or sum(bool(v) for v in (t.get("votes") or [])) >= int(d["auto_votes"]):
+        send(ftmo_execute(cfg, state, tid, "auto"))
+
+
+def ftmo_follow(cfg, state, tid, ev):
+    """Même suivi que la démo (break-even, SL au TP1, fermeture), appliqué au compte FTMO."""
+    if ftmo_on(cfg) and tid in ftmo_state(state)["trades"]:
+        with ftmo_account_env():
+            demo_follow({"demo": {**ftmo_cfg(cfg), "nom": "FTMO"}}, {"demo": state["ftmo"]}, tid, ev)
+
+
+def ftmo_guard(cfg, state):
+    """À chaque passage : si la perte du jour ou totale approche la limite, ferme les positions ouvertes par le bot."""
+    if not ftmo_on(cfg):
+        return
+    d, f = ftmo_cfg(cfg), ftmo_state(state)
+    try:
+        with ftmo_account_env():
+            info = ftmo_account(cfg)
+            day_loss = ftmo_day_loss(f, info)
+            total = d["solde_initial"] - float(info.get("equity", 0))
+            if day_loss < d["fermeture_jour_usd"] and total < d["limite_totale_usd"]:
+                return
+            mine = [p for p in (mapi(cfg, "GET", "/positions") or []) if str(p.get("comment", "")).startswith(FTMO_TAG)]
+            for p in mine:
+                demo_trade(cfg, {"actionType": "POSITION_CLOSE_ID", "positionId": p["id"]})
+        if mine:
+            send(f"⛔ *FTMO : protection déclenchée* (jour -{max(day_loss, 0):.0f} $, total -{max(total, 0):.0f} $). "
+                 f"{len(mine)} position(s) fermée(s).")
+    except DemoError as e:
+        send(f"⚠️ FTMO : surveillance des limites impossible ({e}). Vérifie ton compte.")
+
+
+def ftmo_status(cfg, state):
+    if not ftmo_on(cfg):
+        return "🏆 FTMO : *désactivé* (bloc `ftmo` de config.json et secret FTMO\\_ACCOUNT\\_ID)."
+    d, f = ftmo_cfg(cfg), ftmo_state(state)
+    try:
+        with ftmo_account_env():
+            info = ftmo_account(cfg)
+            n = len(mapi(cfg, "GET", "/positions") or [])
+    except DemoError as e:
+        return f"⚠️ FTMO : {e}"
+    return (f"🏆 *FTMO Challenge*\nSolde {float(info.get('balance', 0)):.2f} $ · équité {float(info.get('equity', 0)):.2f} $\n"
+            f"Perte du jour : {max(ftmo_day_loss(f, info), 0):.0f} $ / stop {d['stop_jour_usd']:.0f} $\n"
+            f"Positions ouvertes : {n} · lot fixe {d['lot']:g} × {d['positions']}")
+
+
 AUTO_BLOCKED = ("NUIT", "NEWS", "RISQUE", "TAILLE", "TM")  # nuit, annonce ou risque : jamais en automatique
 
 
@@ -1209,7 +1424,7 @@ def demo_follow(cfg, state, tid, ev):
             except DemoError as e:
                 print(f"Démo : SL non déplacé sur {p['id']} ({e})")
         if mine:
-            send(f"⚡ Compte démo : SL déplacé à {pxr(new_sl)} sur {len(mine)} position(s) encore ouverte(s).")
+            send(f"⚡ {d.get('nom', 'Compte démo')} : SL déplacé à {pxr(new_sl)} sur {len(mine)} position(s) encore ouverte(s).")
     elif ev["type"] == "exit":
         tr["fini"] = True
         if ev.get("kind") == "tp3" and d["suivre_sl_du_bot"]:
@@ -1219,7 +1434,7 @@ def demo_follow(cfg, state, tid, ev):
                     demo_trade(cfg, {"actionType": "POSITION_MODIFY", "positionId": p["id"],
                                      "stopLoss": p["sl_apres_tp3"], "takeProfit": p["tp"]})
                     mine.remove(p)
-                    send(f"⚡ Compte démo : TP3 touché, la 4e position continue vers {pxr(p['tp'])} "
+                    send(f"⚡ {d.get('nom', 'Compte démo')} : TP3 touché, la 4e position continue vers {pxr(p['tp'])} "
                          f"(SL à {pxr(p['sl_apres_tp3'])}).")
                 except DemoError as e:
                     print(f"Démo : 4e position {p['id']} non gardée ({e})")
@@ -1231,7 +1446,7 @@ def demo_follow(cfg, state, tid, ev):
                     ok += 1
                 except DemoError as e:
                     print(f"Démo : position {p['id']} non fermée ({e})")
-            send(f"⚡ Compte démo : trade terminé pour le bot, {ok} position(s) encore ouverte(s) fermée(s).")
+            send(f"⚡ {d.get('nom', 'Compte démo')} : trade terminé pour le bot, {ok} position(s) encore ouverte(s) fermée(s).")
 
 
 def demo_status(cfg, state):
@@ -2745,6 +2960,10 @@ def add_followed(state, tf, t, dec, checked):
             demo_auto(cfg_now(), state, tid, t, dec)
         except Exception as e:  # noqa: BLE001
             print(f"Démo : exécution auto impossible ({e})")
+        try:
+            ftmo_auto(cfg_now(), state, tid, t, dec)
+        except Exception as e:  # noqa: BLE001
+            send(f"⚠️ FTMO : exécution auto impossible ({str(e)[:150]}). Vérifie ton compte.")
 
 
 def follow_trades(df5, cfg, state, source):
@@ -2781,6 +3000,7 @@ def follow_trades(df5, cfg, state, source):
                     send(msg, buttons=kb)
                 if tid in state.get("demo", {}).get("trades", {}):
                     demo_follow(cfg, state, tid, e)
+                ftmo_follow(cfg, state, tid, e)
                 if e["type"] == "exit":
                     journal_exit(state, cfg, e, tf, method, dec, tid)
             if not live:
@@ -3323,6 +3543,10 @@ def methods_for(tf, cfg):
 def run_once(cfg, state):
     demo_context(cfg, state)
     update_spot_shift(state)
+    try:
+        ftmo_guard(cfg, state)
+    except Exception as e:  # noqa: BLE001
+        send(f"⚠️ FTMO : surveillance impossible ({str(e)[:150]}).")
     old = state.get("version")
     if not state["last"]:
         send(f"🤖 Bot {cfg.get('symbol_name', 'XAUUSD')} démarré — unités de temps : {', '.join(cfg['timeframes'])}.")
@@ -3586,6 +3810,7 @@ HELP = ("🤖 *Commandes du bot XAUUSD*\n"
         "/plan : refait l'analyse du soir maintenant\n"
         "/bilan : bilan de la semaine en cours\n"        "/r : tes R de la semaine (trades que tu as pris : 1 ou 3 positions)\n"
         "/demo : compte démo PU Prime (solde, positions, réglages)\n"
+        "/ftmo : compte FTMO (solde, perte du jour, positions)\n"
         "/aide : cette liste\n"
         "Le bot se lance toutes les 5 minutes : la réponse arrive dans les 5 minutes "
         "(en quelques secondes quand le compte démo est activé, le bot écoute alors Telegram entre ses passages).")
@@ -3637,6 +3862,15 @@ def check_commands(cfg, state, wait=0):
                     tg_call("editMessageReplyMarkup", {"chat_id": chat, "message_id": cm["message_id"], "reply_markup": json.dumps(
                         pris_keyboard(tid, state.get("pris", {}).get(tid), tid in state.get("suivis", {})))})
                 save_state(state)
+            elif str(cm.get("chat", {}).get("id")) == chat and parts[0] == "f" and len(parts) >= 2:  # 🏆 FTMO
+                tid = (cq.get("data") or "")[2:]
+                if not cfg.get("worker_url"):
+                    tg_call("answerCallbackQuery", {"callback_query_id": cq["id"], "text": "⏳ Exécution sur FTMO…"})
+                send(ftmo_execute(cfg, state, tid, "bouton"))
+                if cm.get("message_id"):
+                    tg_call("editMessageReplyMarkup", {"chat_id": chat, "message_id": cm["message_id"], "reply_markup": json.dumps(
+                        pris_keyboard(tid, state.get("pris", {}).get(tid), tid in state.get("suivis", {})))})
+                save_state(state)
             continue
         m = u.get("message") or {}
         if str(m.get("chat", {}).get("id")) != chat:
@@ -3656,6 +3890,8 @@ def check_commands(cfg, state, wait=0):
             todo.append("plan")
         elif cmd in ("/demo", "demo", "/démo"):
             todo.append("demo")
+        elif cmd in ("/ftmo", "ftmo"):
+            todo.append("ftmo")
         elif cmd in ("/aide", "aide", "/help", "/start"):
             todo.append("aide")
     for c in dict.fromkeys(todo):  # une seule fois chaque commande
@@ -3666,6 +3902,8 @@ def check_commands(cfg, state, wait=0):
             maybe_weekly_report(state, cfg, force=True)
         elif c == "demo":
             send(demo_status(cfg, state))
+        elif c == "ftmo":
+            send(ftmo_status(cfg, state))
         elif c == "mesr":
             send(my_r_report(state, cfg, week_id(pd.Timestamp.now(tz="UTC"))))
         elif c in ("plan", "matin"):
@@ -3680,7 +3918,7 @@ def check_commands(cfg, state, wait=0):
 
 def listen(cfg, state):
     """Compte démo activé : après le passage, écoute Telegram `ecoute_secondes` pour exécuter le bouton ⚡ en quelques secondes."""
-    if not demo_on(cfg):
+    if not (demo_on(cfg) or ftmo_on(cfg)):
         return
     end = time.time() + float(demo_cfg(cfg)["ecoute_secondes"])
     if end - time.time() > 0:

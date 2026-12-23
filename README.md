@@ -172,3 +172,9 @@ Sans cela, un clic sur un bouton n'est lu qu'au passage suivant du bot. Avec, le
 4. **Actions → Boutons rapides → Run workflow** (`installer`).
 
 Pour revenir en arrière : même workflow avec `desactiver`.
+
+## FTMO Challenge (compte séparé)
+1. Relier le compte FTMO MT5 dans Brokersocket (jamais de mot de passe dans le dépôt).
+2. Ajouter le secret GitHub `FTMO_ACCOUNT_ID` (et `FTMO_API_KEY` si la clé diffère).
+3. Réglages : bloc `ftmo` de config.json (lot fixe 0,01 × 4, stop du jour 200 $). Commande Telegram : `/ftmo`.
+

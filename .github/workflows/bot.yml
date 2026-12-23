@@ -45,6 +45,8 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           BROKERSOCKET_API_KEY: ${{ secrets.BROKERSOCKET_API_KEY }}            # compte démo PU Prime (facultatif)
           BROKERSOCKET_ACCOUNT_ID: ${{ secrets.BROKERSOCKET_ACCOUNT_ID }}
+          FTMO_ACCOUNT_ID: ${{ secrets.FTMO_ACCOUNT_ID }}                    # FTMO Challenge (compte séparé)
+          FTMO_API_KEY: ${{ secrets.FTMO_API_KEY }}                          # facultatif
 
       - name: Enregistrer l'état
         run: |
