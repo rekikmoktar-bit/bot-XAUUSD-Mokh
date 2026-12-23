@@ -11,6 +11,10 @@ on:
         description: "Test : envoyer un FAUX signal analysé par Claude (vérifie Telegram + clé Claude)"
         type: boolean
         default: false
+      boutons:
+        description: "Faux trade pour essayer les boutons (aucun ordre)"
+        type: boolean
+        default: false
       ftmo:
         description: "Vérifier la connexion FTMO (aucun ordre)"
         type: boolean
@@ -42,7 +46,7 @@ jobs:
       - run: pip install -r requirements.txt
 
       - name: Analyser le marché et envoyer les alertes
-        run: python bot.py ${{ inputs.test && '--test' || '' }} ${{ inputs.ftmo && '--ftmo' || '' }}
+        run: python bot.py ${{ inputs.test && '--test' || '' }} ${{ inputs.ftmo && '--ftmo' || '' }} ${{ inputs.boutons && '--boutons' || '' }}
         env:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}

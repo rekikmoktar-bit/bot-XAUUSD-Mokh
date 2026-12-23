@@ -919,7 +919,7 @@ def record_pris(state, cfg, tid, n, msg):
     chat = msg.get("chat", {}).get("id")
     if msg.get("message_id") and old != n:
         tg_call("editMessageReplyMarkup", {"chat_id": chat, "message_id": msg["message_id"],
-                                            "reply_markup": json.dumps(pris_keyboard(tid, n, tid in state.get("suivis", {})))})
+                                            "reply_markup": json.dumps(pris_keyboard(tid, n, tid in state.get("suivis", {}) or tid.startswith("TEST")))})
     done = [j for j in state.get("journal", []) if j.get("tid") == tid]
     name = tid.split("|")
     ref = f"{name[0]} · {METHOD_LABEL.get(name[1], 'Confluence Pro') if len(name) == 3 else 'Confluence Pro'} du {hhmm(pd.Timestamp(name[-1]))}"
@@ -1095,6 +1095,8 @@ def demo_execute(cfg, state, tid, mode):
     """Passe le trade `tid` sur le compte démo : 1, 3 ou 4 positions au marché, avec SL et TP du bot.
     Retourne le message Telegram (succès ou refus)."""
     d = demo_cfg(cfg)
+    if tid.startswith("TEST"):
+        return "🧪 " + demo_status(cfg, state) + "\n\n✅ Bouton démo OK : test, aucun ordre passé."
     name = tid.split("|")
     ref = f"{name[0]} · {METHOD_LABEL.get(name[1], 'Confluence Pro') if len(name) == 3 else 'Confluence Pro'} du {hhmm(pd.Timestamp(name[-1]))}"
     if not demo_on(cfg):
@@ -1264,6 +1266,8 @@ def ftmo_open_risk(positions, quote, contract):
 def ftmo_execute(cfg, state, tid, mode):
     """Passe le trade `tid` sur le compte FTMO, seulement si les limites restent respectées."""
     d = ftmo_cfg(cfg)
+    if tid.startswith("TEST"):
+        return "🧪 " + ftmo_status(cfg, state) + "\n\n✅ Bouton FTMO OK : test, aucun ordre passé."
     if not ftmo_on(cfg):
         return "⚠️ Compte FTMO non configuré : mets `\"actif\": true` dans le bloc `ftmo` et ajoute le secret FTMO\\_ACCOUNT\\_ID."
     f = ftmo_state(state)
@@ -3851,7 +3855,10 @@ def check_commands(cfg, state, wait=0):
             if str(cm.get("chat", {}).get("id")) == chat and len(parts) == 3 and parts[0] == "p" and parts[1] in ("0", "1", "3"):
                 if not cfg.get("worker_url"):  # sinon le Worker a déjà répondu au clic
                     tg_call("answerCallbackQuery", {"callback_query_id": cq["id"]})
-                record_pris(state, cfg, parts[2], int(parts[1]), cm)
+                if parts[2].startswith("TEST"):
+                    send(f"🧪 Bouton « {PRIS_TXT[int(parts[1])]} » OK : test, rien n'est compté.")
+                else:
+                    record_pris(state, cfg, parts[2], int(parts[1]), cm)
             elif str(cm.get("chat", {}).get("id")) == chat and parts[0] == "x" and len(parts) >= 2:  # ⚡ Exécuter sur démo
                 tid = (cq.get("data") or "")[2:]
                 if not cfg.get("worker_url"):  # sinon le Worker a déjà répondu au clic
@@ -3860,7 +3867,7 @@ def check_commands(cfg, state, wait=0):
                 send(demo_execute(cfg, state, tid, "bouton"))
                 if cm.get("message_id"):
                     tg_call("editMessageReplyMarkup", {"chat_id": chat, "message_id": cm["message_id"], "reply_markup": json.dumps(
-                        pris_keyboard(tid, state.get("pris", {}).get(tid), tid in state.get("suivis", {})))})
+                        pris_keyboard(tid, state.get("pris", {}).get(tid), tid in state.get("suivis", {}) or tid.startswith("TEST")))})
                 save_state(state)
             elif str(cm.get("chat", {}).get("id")) == chat and parts[0] == "f" and len(parts) >= 2:  # 🏆 FTMO
                 tid = (cq.get("data") or "")[2:]
@@ -3869,7 +3876,7 @@ def check_commands(cfg, state, wait=0):
                 send(ftmo_execute(cfg, state, tid, "bouton"))
                 if cm.get("message_id"):
                     tg_call("editMessageReplyMarkup", {"chat_id": chat, "message_id": cm["message_id"], "reply_markup": json.dumps(
-                        pris_keyboard(tid, state.get("pris", {}).get(tid), tid in state.get("suivis", {})))})
+                        pris_keyboard(tid, state.get("pris", {}).get(tid), tid in state.get("suivis", {}) or tid.startswith("TEST")))})
                 save_state(state)
             continue
         m = u.get("message") or {}
@@ -3945,6 +3952,14 @@ def main():
         print("FTMO : connexion OK" if ok else "FTMO : " + msg)
         save_state(state)
         sys.exit(0 if ok else 1)
+    if "--boutons" in args:  # faux trade pour essayer les boutons : aucun ordre
+        cfg = json.load(open(CONFIG_FILE))
+        demo_context(cfg, state)
+        send("🧪 *TEST DES BOUTONS — faux trade, ne pas trader*\n\n🟢 PRÉVISION BUY XAUUSD (test)\n"
+             "Appuie sur chaque bouton : aucun ordre ne sera passé.", buttons=pris_keyboard("TEST|boutons"))
+        save_state(state)
+        listen(cfg, state)
+        return
     if "--bilan" in args:
         maybe_weekly_report(state, json.load(open(CONFIG_FILE)), force=True)
         return
