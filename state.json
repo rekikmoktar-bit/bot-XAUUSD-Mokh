@@ -1,10 +1,10 @@
 {
  "last": {
-  "5m|ob": "2026-12-24T06:50:00+00:00",
-  "15m": "2026-12-24T06:30:00+00:00",
-  "15m|ob": "2026-12-24T06:30:00+00:00",
-  "15m|ict": "2026-12-24T06:30:00+00:00",
-  "1h|tendance": "2026-12-24T05:00:00+00:00"
+  "5m|ob": "2026-12-24T06:55:00+00:00",
+  "15m": "2026-12-24T06:45:00+00:00",
+  "15m|ob": "2026-12-24T06:45:00+00:00",
+  "15m|ict": "2026-12-24T06:45:00+00:00",
+  "1h|tendance": "2026-12-24T06:00:00+00:00"
  },
  "journal": [
   {
@@ -2170,10 +2170,6 @@
  },
  "calage": [
   [
-   1798092082,
-   25.1
-  ],
-  [
    1798092360,
    25.13
   ],
@@ -2216,6 +2212,10 @@
   [
    1798095351,
    26.42
+  ],
+  [
+   1798095691,
+   26.87
   ]
  ],
  "calage_trades": {
@@ -2297,10 +2297,6 @@
  },
  "calage_hl": [
   [
-   1798092082,
-   -2.24
-  ],
-  [
    1798092360,
    -1.95
   ],
@@ -2343,13 +2339,17 @@
   [
    1798095351,
    -2.34
+  ],
+  [
+   1798095691,
+   -1.06
   ]
  ],
  "suivis": {
   "1h|tendance|2026-12-23T21:00:00+00:00": {
    "tf": "1h",
    "dec": "VOTE",
-   "checked": "2026-12-24T06:50:00+00:00",
+   "checked": "2026-12-24T06:55:00+00:00",
    "trade": {
     "dir": 1,
     "entry": 3625.1400000000003,
@@ -2389,7 +2389,7 @@
   "15m|2026-12-24T01:30:00+00:00": {
    "tf": "15m",
    "dec": "NUIT",
-   "checked": "2026-12-24T06:50:00+00:00",
+   "checked": "2026-12-24T06:55:00+00:00",
    "trade": {
     "dir": 1,
     "entry": 3619.94,
@@ -2428,10 +2428,10 @@
  },
  "cadre_ko": 0,
  "plan": {
-  "biais": "vente",
-  "resume": "Trois tendances sur quatre sont baissi\u00e8res (D1, momentum 60 jours, H4) ; seule la H1 est neutre et n'est pas d'accord. Le prix rebondit sur le double creux 3 569 et le march\u00e9 est calme (ADX 15, range du jour 0.44 ATR), donc mieux vaut attendre un rejet ou une cassure nette.",
-  "achat": "Achat seulement en contre-tendance et avec prudence : cl\u00f4ture H1 au-dessus de 3 629.22 (haut de la s\u00e9ance pr\u00e9c\u00e9dente), puis maintien au-dessus lors d'un retest. Premier objectif : 3 662.",
-  "vente": "Vente si le prix est rejet\u00e9 entre 3 611.8 et 3 629.2 (m\u00e8che au-dessus puis cl\u00f4ture H1 sous 3 611), ou si une cl\u00f4ture H1 passe sous 3 569.3. Objectifs : 3 569 puis 3 550.",
+  "biais": "neutre",
+  "resume": "L'or est \u00e0 3 653, dans une tendance de fond baissi\u00e8re (D1 et momentum 60 jours), mais le sens \u00e0 privil\u00e9gier est NEUTRE. Depuis hier soir, le prix a d\u00e9pass\u00e9 le plus haut de la veille (3 626.94) et la H4 est pass\u00e9e de baissi\u00e8re \u00e0 neutre, alors que la H1 est haussi\u00e8re : le biais vente du soir est donc affaibli. Aujourd'hui, aucune annonce importante n'est pr\u00e9vue, donc l'or va surtout r\u00e9agir aux niveaux : 3 661-3 662 au-dessus, 3 629 en dessous.",
+  "achat": "Achat prudent (contre la tendance de fond) si le prix revient tester 3 629.22 (ancien haut de la veille, d\u00e9j\u00e0 d\u00e9pass\u00e9) et s'y maintient en cl\u00f4ture H1, ou si une cl\u00f4ture H1 passe au-dessus de 3 662.22 ; premier objectif 3 662, puis 3 687.7 en cas de cassure.",
+  "vente": "Vente seulement si le prix fait une m\u00e8che au-dessus de 3 661.44-3 662.22 puis cl\u00f4ture H1 en dessous, ou si une cl\u00f4ture H1 repasse sous 3 629.2 ; objectifs 3 607.6 (bas de l'Asie), puis 3 569 (bas de la veille, encore intact).",
   "niveaux": [
    "3 611.82 : haut de la s\u00e9ance en cours, premier obstacle",
    "3 629.22 : haut de la s\u00e9ance pr\u00e9c\u00e9dente, r\u00e9sistance cl\u00e9 pour les stops d'achat",
@@ -2439,14 +2439,14 @@
    "3 569.3-3 569.4 : double creux H1 et plancher des deux derni\u00e8res s\u00e9ances, stops de vente probables dessous",
    "3 662.22 : sommet H1 r\u00e9cent, objectif en cas de cassure haussi\u00e8re"
   ],
-  "eviter": "\u00c9viter le milieu de la zone 3 570-3 611, o\u00f9 le prix h\u00e9site sans direction. Aucune annonce USD n'est pr\u00e9vue demain et le march\u00e9 est calme, donc les faux signaux sont fr\u00e9quents, surtout sur 5 minutes. \u00c9viter aussi d'acheter sans cl\u00f4ture H1 au-dessus de 3 629 : cela irait contre la tendance D1 et H4.",
+  "eviter": "\u00c9vite d'acheter en poursuivant le prix juste sous 3 662 sans cl\u00f4ture H1 au-dessus, et \u00e9vite le trading sur 5 minutes : le march\u00e9 est calme, les faux signaux sont fr\u00e9quents et la veille de No\u00ebl la liquidit\u00e9 peut \u00eatre faible.",
   "lecons": "L'\u00e9chantillon du jour est trop petit pour conclure (1 \u00e0 2 trades par strat\u00e9gie), mais les gagnants sont le news trade et les setups 15m, alors que les pertes viennent surtout du 5m (Carnet d'ordre et Order block silencieux) ; sur 30 jours, Confluence Pro 5m reste aussi n\u00e9gatif (-6.36R).",
   "fait": "2026-12-23",
-  "votes": "Tendance D1 baissi\u00e8re \u00b7 momentum 60 jours n\u00e9gatif \u00b7 H4 baissi\u00e8re \u00b7 H1 neutre",
-  "quand": "23/12 21:31"
+  "votes": "Tendance D1 baissi\u00e8re \u00b7 momentum 60 jours n\u00e9gatif \u00b7 H4 neutre \u00b7 H1 haussi\u00e8re",
+  "quand": "24/12 08:02"
  },
  "plan_essais": 0,
- "matin": "2026-12-23",
+ "matin": "2026-12-24",
  "matin_essais": 0,
  "pris": {
   "15m|2026-12-18T13:15:00+00:00": 3,
