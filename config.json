@@ -129,7 +129,9 @@
     "actif": true,
     "lot": 0.02,
     "sl_pct": 1.0,
-    "entree_des_paris": "08:00"
+    "entree_des_paris": "08:00",
+    "ftmo": true,
+    "lot_ftmo": 0.02
   },
   "ftmo": {
     "actif": true,
@@ -141,6 +143,7 @@
     "bouton_execution": true,
     "positions": 4,
     "lot": 0.01,
+    "palier_usd": 10000,
     "solde_initial": 10000,
     "perte_max_signal_usd": 100,
     "stop_jour_usd": 200,
