@@ -178,3 +178,8 @@ Pour revenir en arrière : même workflow avec `desactiver`.
 2. Ajouter le secret GitHub `FTMO_ACCOUNT_ID` (et `FTMO_API_KEY` si la clé diffère).
 3. Réglages : bloc `ftmo` de config.json (lot fixe 0,01 × 4, stop du jour 200 $). Commande Telegram : `/ftmo`.
 
+## Range Balke (compte démo seulement)
+- Range de 3h05 à 6h05, heure serveur MT5 (2h05-5h05 à Paris). Prix au-dessus : achat. En dessous : vente. 1 achat et 1 vente par jour au plus.
+- Entrée à partir de 8h (Paris), 1 position, SL à 1 %, pas de TP, sortie vers 17h55.
+- Sans vote ni note de Claude. N'est jamais exécutée sur FTMO.
+- Réglages : bloc `balke` de config.json (`"actif": false` pour l'arrêter). Commande Telegram : `/balke`.
