@@ -176,12 +176,12 @@ Pour revenir en arrière : même workflow avec `desactiver`.
 ## FTMO Challenge (compte séparé)
 1. Relier le compte FTMO MT5 dans Brokersocket (jamais de mot de passe dans le dépôt).
 2. Ajouter le secret GitHub `FTMO_ACCOUNT_ID` (et `FTMO_API_KEY` si la clé diffère).
-3. Réglages : bloc `ftmo` de config.json (lot fixe 0,01 × 4, stop du jour 200 $). Commande Telegram : `/ftmo`.
+3. Réglages : bloc `ftmo` de config.json (4 × 0,01 lot par tranche de `palier_usd` = 10 000 $, stop du jour 200 $). Commande Telegram : `/ftmo`.
 
-## Range Balke (compte démo seulement)
+## Range Balke (démo et FTMO)
 - Range de 3h05 à 6h05, heure serveur MT5 (2h05-5h05 à Paris). Prix au-dessus : achat. En dessous : vente. 1 achat et 1 vente par jour au plus.
 - Entrée à partir de 8h (Paris), 1 position, SL à 1 %, pas de TP, sortie vers 17h55.
-- Sans vote ni note de Claude. N'est jamais exécutée sur FTMO.
+- Sans vote ni note de Claude. Sur FTMO : 1 × 0,02 lot fixe et les limites de perte du bloc `ftmo` ; `"ftmo": false` dans le bloc `balke` l'arrête.
 - Réglages : bloc `balke` de config.json (`"actif": false` pour l'arrêter). Commande Telegram : `/balke`.
 
 ## Lot par compte dans les annonces

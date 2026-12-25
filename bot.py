@@ -1180,7 +1180,8 @@ def demo_execute(cfg, state, tid, mode):
 FTMO_DEFAULTS = {
     "actif": False, "execution_auto": True, "auto_niveaux": ["PRENDRE"], "auto_votes": 5, "bouton_execution": True,
     "positions": 4, "tp4_r": 4.0,
-    "lot": 0.01,                      # lot FIXE de chaque position (n'augmente jamais)
+    "lot": 0.01,                      # lot de chaque position, par palier de solde
+    "palier_usd": 0,                  # 0 = lot fixe ; 10000 = +`lot` par tranche de 10 000 $ (le lot redescend avec le solde)
     "solde_initial": 10000.0,
     "perte_max_signal_usd": 100.0,
     "stop_jour_usd": 200.0,           # plus aucun nouveau trade quand la perte du jour atteint ce montant
@@ -1195,6 +1196,13 @@ FTMO_TAG = "FT"
 
 def ftmo_cfg(cfg):
     return {**FTMO_DEFAULTS, **(cfg.get("ftmo") or {})}
+
+
+def ftmo_lot(d, balance):
+    """Lot de chaque position du bot : `lot` par tranche complète de `palier_usd`, au moins `lot`. Palier 0 = lot fixe."""
+    pal = float(d.get("palier_usd") or 0)
+    k = max(1, int(balance / pal + 1e-9)) if pal > 0 else 1
+    return round(k * float(d["lot"]), 2)
 
 
 def ftmo_env():
@@ -1304,7 +1312,7 @@ def ftmo_execute(cfg, state, tid, mode):
             n = 4 if int(d["positions"]) >= 4 else 3 if int(d["positions"]) == 3 else 1
             contract = float(spec.get("contractSize") or cfg.get("oz_per_lot", 100))
             digits = int(spec.get("digits") or 2)
-            lots = float(d["lot"])
+            lots = ftmo_lot(d, float(info.get("balance", 0)))
             loss = n * (dist + 0.40) * contract * lots
             if loss > d["perte_max_signal_usd"] + 1e-9:
                 return f"🚫 FTMO · trade {ref} : SL trop loin ({loss:.0f} $ de perte, maximum {d['perte_max_signal_usd']:.0f} $)."
@@ -1396,7 +1404,8 @@ def ftmo_status(cfg, state):
         return f"⚠️ FTMO : {e}"
     return (f"🏆 *FTMO Challenge*\nSolde {float(info.get('balance', 0)):.2f} $ · équité {float(info.get('equity', 0)):.2f} $\n"
             f"Perte du jour : {max(ftmo_day_loss(f, info), 0):.0f} $ / stop {d['stop_jour_usd']:.0f} $\n"
-            f"Positions ouvertes : {n} · lot fixe {d['lot']:g} × {d['positions']}")
+            f"Positions ouvertes : {n} · lot actuel {ftmo_lot(d, float(info.get('balance', 0))):g} × {d['positions']}"
+            + (f" (flexible : {d['lot']:g} par {d['palier_usd']:g} $)" if d.get("palier_usd") else " (fixe)"))
 
 
 AUTO_BLOCKED = ("NUIT", "NEWS", "RISQUE", "TAILLE", "TM")  # nuit, annonce ou risque : jamais en automatique
@@ -1489,11 +1498,11 @@ def demo_status(cfg, state):
 
 
 
-# ───────────────────────────── Range Balke : compte DÉMO seulement ─────────────────────────────
-# Stratégie mécanique à part : elle n'utilise ni les votes, ni la note de Claude, ni TP1-TP4, et ne touche jamais à FTMO.
+# ───────────────────────────── Range Balke : compte démo, et FTMO avec "ftmo": true ─────────────────────────────
+# Stratégie mécanique à part : elle n'utilise ni les votes, ni la note de Claude, ni TP1-TP4. Lot toujours fixe.
 # Range 3h05-6h05 heure serveur MT5 (New York + 7 h). Prix au-dessus : achat. En dessous : vente. 1 achat et 1 vente par jour.
 # SL à 1 %, sortie à 18h55 serveur (17h55 à Paris la plupart du temps). Réglages : bloc "balke" de config.json.
-BALKE_DEFAULTS = {"actif": False, "lot": 0.02, "sl_pct": 1.0, "entree_des_paris": "08:00", "essais_max": 3}
+BALKE_DEFAULTS = {"actif": False, "lot": 0.02, "ftmo": False, "lot_ftmo": 0.02, "sl_pct": 1.0, "entree_des_paris": "08:00", "essais_max": 3}
 BALKE_RANGE = (185, 365)   # minutes, heure serveur
 BALKE_FIN = 18 * 60 + 55
 
@@ -1530,6 +1539,10 @@ def balke_quote(cfg, state):
     return SPOT["bid"], SPOT["ask"]
 
 
+def balke_nom(state):
+    return "Range Balke" + (" · FTMO" if state.get("compte") == "ftmo" else "")
+
+
 def balke_end(state, pos, price, why):
     """Clôt le trade dans l'état du bot et envoie le résultat."""
     gain = (price - pos["entree"]) * pos["dir"]
@@ -1538,7 +1551,7 @@ def balke_end(state, pos, price, why):
     st["trades"] = (st.get("trades", []) + [dict(pos, sortie=round(price, 2), gain=round(gain, 2), raison=why,
                                                  fin=pd.Timestamp.now(tz="UTC").isoformat())])[-400:]
     usd_ = gain * pos["lot"] * pos["contrat"]
-    send(f"{'✅' if gain > 0 else '❌'} *Range Balke terminé* ({why})\n"
+    send(f"{'✅' if gain > 0 else '❌'} *{balke_nom(state)} terminé* ({why})\n"
          f"{'BUY' if pos['dir'] == 1 else 'SELL'} {px(pos['entree'])} → {px(price)}\n"
          f"Résultat estimé : {usd(usd_)} pour {pos['lot']:g} lot ({rtxt(gain / pos['risque'])}), hors frais")
 
@@ -1568,22 +1581,47 @@ def balke_manage(cfg, state, df5, now):
     balke_end(state, pos, price, "sortie de 17h55")
 
 
+def balke_ftmo_refus(d, f, info, price, lot, contract, q):
+    """Mêmes limites que ftmo_execute. Retourne la raison du refus, ou ''."""
+    b = d["balke_sl"]
+    loss = (price * b / 100 + 0.40) * contract * lot
+    day_loss = ftmo_day_loss(f, info)
+    worst = ftmo_open_risk(mapi({}, "GET", "/positions") or [], q, contract) + loss
+    if loss > d["perte_max_signal_usd"] + 1e-9:
+        return f"SL trop loin ({loss:.0f} $, maximum {d['perte_max_signal_usd']:.0f} $)"
+    if day_loss >= d["stop_jour_usd"]:
+        return f"stop du jour atteint (-{day_loss:.0f} $)"
+    if day_loss + worst > d["limite_jour_usd"]:
+        return f"il pourrait dépasser la limite du jour ({d['limite_jour_usd']:.0f} $)"
+    if d["solde_initial"] - float(info.get("equity", 0)) + worst > d["limite_totale_usd"]:
+        return f"il pourrait dépasser la perte totale ({d['limite_totale_usd']:.0f} $)"
+    return ""
+
+
 def balke_open(cfg, state, d, day, sig, rg, now):
-    """Passe l'ordre sur le compte démo (jamais ailleurs) : 1 position, SL, sans TP."""
+    """Passe l'ordre sur le compte en cours (démo, ou FTMO avec ses limites) : 1 position, SL, sans TP."""
     st = state["balke"]
-    info = demo_account(cfg)  # refuse tout compte non démo
+    ftmo = state.get("compte") == "ftmo"
+    info = ftmo_account(cfg) if ftmo else demo_account(cfg)  # chaque compte vérifie que c'est bien le sien
     sym, spec = demo_symbol(cfg, state)
     side = "A" if sig == 1 else "V"
-    tag = f"BALKE {day:%y%m%d} {side}"
+    tag = ("FT" if ftmo else "") + f"BALKE {day:%y%m%d} {side}"  # « FT » : la protection FTMO ferme aussi cette position
     contract = float(spec.get("contractSize") or cfg.get("oz_per_lot", 100))
     digits = int(spec.get("digits") or 2)
     found = [p for p in _positions() if tag in str(p.get("comment", ""))]
     if not found:
+        bid, ask = balke_quote(cfg, state)
+        if ftmo:
+            why = balke_ftmo_refus(dict(ftmo_cfg(cfg), balke_sl=float(d["sl_pct"])), state["ftmo"], info, float(ask if sig == 1 else bid),
+                                   float(d["lot"]), contract, dict(bid=bid, ask=ask))
+            if why:
+                st["faits"].append(side)
+                send(f"⛔ Range Balke · FTMO : {'achat' if sig == 1 else 'vente'} non pris, {why}.")
+                return
         n = st["essais"].get(side, 0) + 1
         if n > int(d["essais_max"]):
             return
         st["essais"][side] = n
-        bid, ask = balke_quote(cfg, state)
         price = float(ask if sig == 1 else bid)
         res = bs_call("POST", "/orders", dict(symbol=sym, type="buy" if sig == 1 else "sell", volume=float(d["lot"]),
                                               sl=round(price * (1 - sig * float(d["sl_pct"]) / 100), digits), comment=tag),
@@ -1602,13 +1640,13 @@ def balke_open(cfg, state, d, day, sig, rg, now):
                      contrat=contract, jour=str(day), t=now.isoformat())
     risk = abs(entry - sl) * st["pos"]["lot"] * contract
     send("\n".join([
-        f"{'🟢 BUY' if sig == 1 else '🔴 SELL'} *XAUUSD · Range Balke* (compte démo)",
+        f"{'🟢 BUY' if sig == 1 else '🔴 SELL'} *XAUUSD · Range Balke* ({'🏆 compte FTMO' if ftmo else 'compte démo'})",
         f"Entrée : {px(entry)} · 1 position de {st['pos']['lot']:g} lot",
-        f"💼 Solde démo : {money0(float(info.get('balance', 0)))}",
+        f"💼 Solde {'FTMO' if ftmo else 'démo'} : {money0(float(info.get('balance', 0)))}",
         f"✋ SL : {px(sl)} (risque {risk:.0f} $) · pas de TP",
         "⏰ Sortie automatique vers 17h55",
         f"Range de la nuit : {pxr(rg[1])} - {pxr(rg[0])}, cassé par le {'haut' if sig == 1 else 'bas'}",
-        "_Stratégie mécanique en test : sans vote ni note de Claude. Rien n'est passé sur FTMO._"]))
+        "_Stratégie mécanique : sans vote ni note de Claude._"]))
 
 
 def run_balke(cfg, state, df5):
@@ -1642,13 +1680,32 @@ def run_balke(cfg, state, df5):
         balke_open(cfg, state, d, day, sig, rg, now)
 
 
+def run_balke_ftmo(cfg, state, df5):
+    """Range Balke sur le compte FTMO : même stratégie, état et ordres séparés de la démo, limites de perte du bloc `ftmo`."""
+    d, own = balke_cfg(cfg), state.setdefault("balke_ftmo", {"pos": None, "trades": []})
+    if not ftmo_on(cfg) or not (d["ftmo"] or own.get("pos")):
+        return
+    f = ftmo_state(state)
+    view = {"compte": "ftmo", "balke": own, "demo": f, "ftmo": f}
+    c = dict(cfg, demo=dict(ftmo_cfg(cfg)), balke=dict(cfg.get("balke") or {}, lot=d["lot_ftmo"], actif=bool(d["ftmo"])))
+    with ftmo_account_env():
+        run_balke(c, view, df5)
+
+
 def balke_status(cfg, state):
-    """Réponse à /balke."""
-    d, st = balke_cfg(cfg), state.get("balke") or {}
+    """Réponse à /balke : démo, puis FTMO."""
+    d = balke_cfg(cfg)
+    out = balke_etat(d, state.get("balke") or {}, "démo", d["actif"], d["lot"])
+    if ftmo_on(cfg):
+        out += "\n\n" + balke_etat(d, state.get("balke_ftmo") or {}, "FTMO", d["ftmo"], d["lot_ftmo"])
+    return out
+
+
+def balke_etat(d, st, nom, actif, lot):
     tr, pos = st.get("trades") or [], st.get("pos")
     tot = sum(t["gain"] * t["lot"] * t["contrat"] for t in tr)
     win = sum(t["gain"] > 0 for t in tr)
-    lines = [f"📦 *Range Balke* · {'✅ actif' if d['actif'] else '❌ arrêté'} · démo seulement · 1 × {d['lot']:g} lot · SL {d['sl_pct']:g} %",
+    lines = [f"📦 *Range Balke* · {nom} · {'✅ actif' if actif else '❌ arrêté'} · 1 × {lot:g} lot · SL {d['sl_pct']:g} %",
              (f"En cours : {'BUY' if pos['dir'] == 1 else 'SELL'} à {px(pos['entree'])} · SL {px(pos['sl'])}" if pos else "Aucun trade en cours"),
              f"Terminés : {len(tr)}" + (f" · {win} gagnants ({100 * win / len(tr):.0f} %) · {usd(tot)} hors frais (estimé)" if tr else "")]
     return "\n".join(lines)
@@ -1836,7 +1893,7 @@ def plan_ftmo(cfg, t, a):
     dist = (price - t["stop"]) * sg
     n = 4 if int(d["positions"]) >= 4 else 3 if int(d["positions"]) == 3 else 1
     contract = float(a["spec"].get("contractSize") or cfg.get("oz_per_lot", 100))
-    lots = float(d["lot"])
+    lots = ftmo_lot(d, a["solde"])
     loss = n * (dist + 0.40) * contract * lots
     worst = a["ouvert"] + loss
     why = ""
@@ -2785,6 +2842,70 @@ def chart_png(df, x, t, tf, cfg):
 
 
 # ───────────────────────────── analyse par Claude ─────────────────────────────
+# Résultats mesurés sur XAUUSD du 21/12/2021 au 21/12/2026 avec les signaux de ce bot (8 038 trades, hors nuit, frais et swap compris,
+# gestion TP1-TP4). Valeurs : (nombre de trades, % qui touchent TP1, résultat moyen en R par position).
+STATS_TRADES = {'confluence|15m|0-2/5': (1533, 48, -0.11),
+                'confluence|15m|3/5': (584, 50, -0.07),
+                'confluence|15m|4/5': (717, 49, -0.07),
+                'confluence|15m|5/5': (513, 56, 0.12),
+                'ict|15m|0-2/5': (40, 55, 0.13),
+                'ict|15m|3/5': (13, 62, 0.17),
+                'ict|15m|4/5': (12, 67, 0.75),
+                'ict|15m|5/5': (9, 67, 0.58),
+                'ob|15m|0-2/5': (326, 48, -0.02),
+                'ob|15m|3/5': (171, 49, -0.09),
+                'ob|15m|4/5': (277, 48, -0.06),
+                'ob|15m|5/5': (188, 54, 0.16),
+                'ob|5m|0-2/5': (995, 50, -0.11),
+                'ob|5m|3/5': (490, 48, -0.14),
+                'ob|5m|4/5': (605, 51, -0.09),
+                'ob|5m|5/5': (440, 55, 0.04),
+                'tendance|1h|0-2/5': (570, 48, -0.11),
+                'tendance|1h|3/5': (180, 49, -0.09),
+                'tendance|1h|4/5': (190, 59, 0.18),
+                'tendance|1h|5/5': (185, 62, 0.17)}
+STATS_HEURES = {'8-9h': (1705, 50, -0.08), '10-12h': (1463, 52, -0.03), '13-14h': (1387, 49, -0.07), '15-17h': (2179, 52, -0.01), '18-20h': (924, 49, -0.1), '21-23h': (380, 51, -0.09)}
+STATS_HEURES_55 = {'8-9h': (198, 52, -0.05), '10-12h': (182, 55, 0.15), '13-14h': (191, 50, 0.05), '15-17h': (429, 58, 0.17), '18-20h': (229, 62, 0.19), '21-23h': (106, 57, 0.01)}
+
+
+def heure_tranche(h):
+    return next((k for a, b, k in ((8, 9, "8-9h"), (10, 12, "10-12h"), (13, 14, "13-14h"), (15, 17, "15-17h"), (18, 20, "18-20h"),
+                                   (21, 23, "21-23h")) if a <= h <= b), None)
+
+
+def cas_semblables(t, tf, ts):
+    """Ce que les trades du même type ont vraiment donné : le point de départ de la note de Claude."""
+    nv = sum(bool(v) for v in (t.get("votes") or []))
+    grp = f"{nv}/5" if nv >= 3 else "0-2/5"
+    fr = lambda s_: f"{s_[0]} trades, TP1 touché {s_[1]} % du temps, résultat moyen {s_[2]:+.2f}R"
+    out = []
+    a = STATS_TRADES.get(f"{method_of(t)}|{tf}|{grp}")
+    if a:
+        out.append(f"- Même méthode, même unité de temps, vote {grp} : {fr(a)}" + (" (échantillon trop petit pour conclure)" if a[0] < 60 else ""))
+    k = heure_tranche(ts.tz_convert(PARIS).hour)
+    if k:
+        out.append(f"- Même tranche horaire ({k}), tous votes : {fr(STATS_HEURES[k])}")
+        if nv == 5:
+            out.append(f"- Même tranche horaire, votes 5/5 seulement : {fr(STATS_HEURES_55[k])}")
+    pct = t["risk"] / t["entry"] * 100
+    if pct < 0.15:
+        out.append(f"- SL très serré ({pct:.2f} % du prix) : ces trades ont donné en moyenne -0,19R, les frais y pèsent trop lourd.")
+    return ("\nCAS SEMBLABLES (mesurés sur 5 ans) :\n" + "\n".join(out)) if out else ""
+
+
+def bilan_notes(state):
+    """Résultat réel des trades selon la note donnée : Claude voit s'il est trop généreux."""
+    notes, by = state.get("notes", {}), {}
+    for j in state.get("journal", []):
+        n = notes.get(j.get("tid"))
+        if n:
+            by.setdefault(int(n), []).append(j["r"])
+    if sum(map(len, by.values())) < 10:
+        return ""
+    return ("\nTES NOTES PASSÉES (résultat réel, petit échantillon) : "
+            + " · ".join(f"{n}/10 : {len(v)} trades, {np.mean(v):+.2f}R" for n, v in sorted(by.items())))
+
+
 SYSTEM_PROMPT = """Tu es un trader professionnel spécialisé dans l'or (XAUUSD) en intraday et un gestionnaire de risque exigeant.
 Un système automatique (indicateur « Confluence Pro ») propose un trade. Ton rôle : noter ce trade pour décider s'il mérite d'être pris, en t'appuyant sur les principes des grands classiques du trading :
 - Tendance et unités de temps multiples (Elder, Triple Screen ; Murphy) : un signal contre la tendance supérieure est plus faible.
@@ -2813,6 +2934,23 @@ Mesures faites sur XAUUSD de 2021 à 2026 avec les règles de ce bot (0,40 $ de 
 - La méthode Tendance H1 avec 5/5 gagne environ +0,19R par trade, et perd un peu à 3/5 (-0,05R).
 - News trades (annonces USD à fort impact) : suivre la 1re bougie 5m d'au moins 1 ATR donne environ +0,13R quand le chiffre publié va dans le même sens (76 cas, 2021-2023, échantillon trop petit pour être sûr), et -0,08R en général. Entrer 15 minutes après ou plus perd environ 0,15 à 0,2R : le mouvement est souvent déjà fait.
 
+Ce que montrent les recherches et tests récents sur l'or (à connaître avant de noter) :
+- Suivi de tendance et cassures : les familles qui tiennent le mieux d'une période à l'autre. Les achats « parce que ça a baissé » et les rebonds de RSI ou de Bollinger, réglés sur le passé, échouent le plus souvent ensuite. Un trade contre la tendance doit donc avoir un motif bien plus fort.
+- Concepts ICT/SMC (order block, FVG, CHoCH, prise de liquidité) : testés mécaniquement et seuls, ils ne battent pas des entrées au hasard. Ils servent à placer l'entrée et le SL, pas à créer un avantage : c'est l'accord avec la tendance D1/H4/H1 qui compte.
+- Frais : plus le SL est serré, plus le spread mange le gain. Un SL sous 0,15 % du prix est un défaut.
+- Horaires, votes 5/5, 5 ans : 15h-20h (Paris) est le meilleur moment (+0,17 à +0,19R) ; 8h-9h est en moyenne légèrement perdant.
+- Séries : même un bon système (56 % de TP1 touchés à 5/5) enchaîne plusieurs pertes. Une perte récente ne rend pas le prochain trade meilleur.
+- Prudence : ces moyennes profitent d'un or très directionnel en 2025-2026 ; en 2022-2024, même les 5/5 étaient proches de zéro.
+
+MÉTHODE OBLIGATOIRE avant de noter. Fais ces étapes dans le champ « analyse », dans l'ordre, puis seulement donne la note :
+1. Base : lis « CAS SEMBLABLES ». Si leur résultat moyen est négatif, pars de 5 ; s'il est positif, pars de 6 ; s'il est absent ou trop petit, pars de 5.
+2. Tendance : D1, momentum, H4 et H1 vont-ils dans le sens du trade ? Lequel s'oppose ?
+3. Place : à combien de R est le premier obstacle réel (niveau d'hier, Asie, sommet ou creux, chiffre rond de 50 ou 100 $) ? Moins de 1R est un défaut sérieux.
+4. Déclencheur et SL : la bougie signal confirme-t-elle ? Le SL est-il derrière un niveau logique, ou juste derrière une liquidité évidente ?
+5. Moment : heure, annonces, volatilité, marché déjà trop étendu ?
+6. L'avocat du diable : quelle est la meilleure raison de NE PAS prendre ce trade ? Si elle est solide, baisse la note.
+Ajoute ou retire des points selon ces étapes. Plafond : si les cas semblables sont négatifs en moyenne, la note maximale est 8. Utilise seulement les données fournies ; si une donnée manque, dis-le au lieu de la supposer. Si « TES NOTES PASSÉES » montre que tes bonnes notes perdent, sois plus sévère, sans conclure trop vite sur peu de trades.
+
 Le nombre de stratégies d'accord est indiqué dans le contexte. Un trade qui n'a pas la majorité (moins de 3/5) ne sera envoyé que si tu lui donnes au moins 8/10 : réserve cette note à une configuration vraiment nette. Pour un news trade, vérifie que le chiffre, la réaction du prix et les titres vont dans le même sens, et que le mouvement n'est pas déjà épuisé.
 
 Le signal vient d'une de ces six méthodes (indiquée dans le message) ; juge-le selon SA logique :
@@ -2832,7 +2970,7 @@ Donne une NOTE de 1 à 10 à la QUALITÉ DU TRADE proposé (pas à ta certitude)
 - 5-6 : médiocre. 1-4 : mauvais.
 Les notes 9 et 10 sont marquées « à prendre » et engagent de l'argent réel : elles doivent rester rares et se mériter. Ne gonfle jamais une note ; dans le doute, mets la plus basse. Ne modifie pas l'entrée, le SL ni les TP.
 Réponds UNIQUEMENT avec un objet JSON valide, en français, sans texte autour :
-{"note": entier de 1 à 10, "resume": "une phrase courte (20 mots max)", "raisons": ["raison 1", "raison 2", "raison 3"], "vigilance": "le principal point à surveiller, en quelques mots", "lecon": "le principe des livres qui compte le plus pour ce trade, avec l'auteur (15 mots max)", "news_trade": true si une actualité en cours est le moteur principal du mouvement et va dans le sens du trade, sinon false}"""
+{"analyse": "les 6 étapes, une phrase courte chacune (120 mots max au total)", "note": entier de 1 à 10, "resume": "une phrase courte (20 mots max)", "raisons": ["raison 1", "raison 2", "raison 3"], "vigilance": "le principal point à surveiller, en quelques mots", "lecon": "le principe des livres qui compte le plus pour ce trade, avec l'auteur (15 mots max)", "news_trade": true si une actualité en cours est le moteur principal du mouvement et va dans le sens du trade, sinon false}"""
 
 
 def ask_claude(png, context, t, tf, cfg):
@@ -2856,7 +2994,7 @@ f"Entrée {px(t['entry'])} · SL {px(t['sl0'])} (risque {t['risk']:.2f} $ = 1R) 
         content.append({"type": "image", "source": {"type": "base64", "media_type": "image/png",
                                                      "data": base64.b64encode(png).decode()}})
     content.append({"type": "text", "text": trade_txt})
-    verdict, err = call_claude(cfg, SYSTEM_PROMPT, content, cfg.get("ai_max_tokens", 600), need="note")
+    verdict, err = call_claude(cfg, SYSTEM_PROMPT, content, max(1500, int(cfg.get("ai_max_tokens", 600))), need="note")
     if verdict is None:
         return None, err
     note = int(round(float(verdict["note"])))
@@ -3015,7 +3153,8 @@ def review_signal(df, x, t, tf, cfg, source, state, events=()):
         return "SANS_IA"
 
     streak = losing_streak(state)
-    verdict, err = ask_claude(png, market_context(df, x, t, tf, news, tm_txt, plan_for_prompt(state), streak), t, tf, cfg)
+    verdict, err = ask_claude(png, market_context(df, x, t, tf, news, tm_txt, plan_for_prompt(state), streak)
+                              + cas_semblables(t, tf, last) + bilan_notes(state), t, tf, cfg)
     if verdict is None:
         print(f"{tf} : {err}")
         if solo:
@@ -3810,7 +3949,7 @@ def run_carnet(cfg, state, cadre=None):
     add_followed(state, tf, t, dec, t["opened"])
 
 
-BOT_VERSION = "3.10-lots"
+BOT_VERSION = "3.11-notes"
 
 
 def load_cadre(cfg):
@@ -3848,11 +3987,11 @@ def run_once(cfg, state):
             migrate_open_trades(cfg, state)
             state["last"] = {}  # nouvelle source de prix : on repart des bougies à venir, sans renvoyer le passé
         send(
-            "🆕 *Bot XAUUSD mis à jour (v3.10)*\n"
-            "• 💼 Chaque annonce montre le solde de tes comptes démo et FTMO\n"
-            "• 👉 Le lot affiché est celui que le bouton passerait, avec la perte au SL\n"
-            "• 🚫 Si le bouton refuserait le trade, la raison est indiquée\n"
-            "• Les stratégies, les lots et les limites ne changent pas\n"
+            "🆕 *Bot XAUUSD mis à jour (v3.11)*\n"
+            "• 🏆 *Range Balke* tourne aussi sur FTMO : 1 × 0,02 lot fixe, avec les mêmes limites de perte\n"
+            "• 🧠 Claude analyse chaque trade en 6 étapes et regarde les résultats de trades semblables sur 5 ans avant de noter\n"
+            "• 📏 Lot flexible aussi sur FTMO pour les autres stratégies : 0,01 par 10 000 $ (Balke reste fixe)\n"
+            "• /balke : résultats de Balke sur la démo et sur FTMO\n"
         )
         print(official_figures() or "Chiffres officiels : non disponibles")
     state["version"] = BOT_VERSION
@@ -3925,6 +4064,14 @@ def run_once(cfg, state):
         if state.get("balke", {}).get("alerte") != day:  # au plus une alerte par demi-journée
             state.setdefault("balke", {"pos": None, "trades": []})["alerte"] = day
             send(f"⚠️ Range Balke (démo) : {str(e)[:200]}. Je réessaie au prochain passage ; vérifie ton compte démo.")
+    try:
+        run_balke_ftmo(cfg, state, data["5m"][0] if "5m" in data else None)
+    except Exception as e:  # noqa: BLE001
+        print(f"Balke FTMO : erreur ({e})")
+        day = pd.Timestamp.now(tz=PARIS).strftime("%Y-%m-%d %p")
+        if state.get("balke_ftmo", {}).get("alerte") != day:
+            state.setdefault("balke_ftmo", {"pos": None, "trades": []})["alerte"] = day
+            send(f"⚠️ Range Balke (FTMO) : {str(e)[:200]}. Je réessaie au prochain passage ; vérifie ton compte FTMO.")
     if cfg.get("carnet_enabled", True) and cadre is not None:
         try:
             run_carnet(cfg, state, cadre)
@@ -4109,7 +4256,7 @@ HELP = ("🤖 *Commandes du bot XAUUSD*\n"
         "/plan : refait l'analyse du soir maintenant\n"
         "/bilan : bilan de la semaine en cours\n"        "/r : tes R de la semaine (trades que tu as pris : 1 ou 3 positions)\n"
         "/demo : compte démo PU Prime (solde, positions, réglages)\n"
-        "/balke : stratégie Range Balke sur la démo (trade en cours, résultats)\n"
+        "/balke : stratégie Range Balke sur la démo et FTMO (trade en cours, résultats)\n"
         "/ftmo : compte FTMO (solde, perte du jour, positions)\n"
         "/aide : cette liste\n"
         "Le bot se lance toutes les 5 minutes : la réponse arrive dans les 5 minutes "
