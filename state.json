@@ -1,10 +1,10 @@
 {
  "last": {
-  "5m|ob": "2026-12-25T06:50:00+00:00",
-  "15m": "2026-12-25T06:30:00+00:00",
-  "15m|ob": "2026-12-25T06:30:00+00:00",
-  "15m|ict": "2026-12-25T06:30:00+00:00",
-  "1h|tendance": "2026-12-25T05:00:00+00:00"
+  "5m|ob": "2026-12-25T06:55:00+00:00",
+  "15m": "2026-12-25T06:45:00+00:00",
+  "15m|ob": "2026-12-25T06:45:00+00:00",
+  "15m|ict": "2026-12-25T06:45:00+00:00",
+  "1h|tendance": "2026-12-25T06:00:00+00:00"
  },
  "journal": [
   {
@@ -2455,7 +2455,7 @@
   "1h|tendance|2026-12-23T21:00:00+00:00": {
    "tf": "1h",
    "dec": "VOTE",
-   "checked": "2026-12-25T06:50:00+00:00",
+   "checked": "2026-12-25T06:55:00+00:00",
    "trade": {
     "dir": 1,
     "entry": 3625.1400000000003,
@@ -2495,7 +2495,7 @@
   "1h|tendance|2026-12-24T16:00:00+00:00": {
    "tf": "1h",
    "dec": "EVITER",
-   "checked": "2026-12-25T06:50:00+00:00",
+   "checked": "2026-12-25T06:55:00+00:00",
    "trade": {
     "dir": -1,
     "entry": 3632.17,
@@ -2535,7 +2535,7 @@
   "5m|ob|2026-12-24T17:30:00+00:00": {
    "tf": "5m",
    "dec": "VOTE",
-   "checked": "2026-12-25T06:50:00+00:00",
+   "checked": "2026-12-25T06:55:00+00:00",
    "trade": {
     "dir": 1,
     "entry": 3631.6749999999997,
@@ -2575,7 +2575,7 @@
   "15m|2026-12-24T18:15:00+00:00": {
    "tf": "15m",
    "dec": "VOTE",
-   "checked": "2026-12-25T06:50:00+00:00",
+   "checked": "2026-12-25T06:55:00+00:00",
    "trade": {
     "dir": 1,
     "entry": 3638.3599999999997,
@@ -2615,9 +2615,9 @@
  "cadre_ko": 0,
  "plan": {
   "biais": "vente",
-  "resume": "Trois tendances sur quatre sont baissi\u00e8res (D1, momentum 60 jours, H4), seule la H1 est haussi\u00e8re apr\u00e8s le rebond de 3 607.86 vers 3 662.66. Le prix est au milieu de sa zone de range r\u00e9cente avec un ADX de 21 (tendance faible), et demain est le jour de No\u00ebl, donc probablement peu de liquidit\u00e9 : prudence.",
-  "achat": "Achat seulement contre le biais : cl\u00f4ture H1 au-dessus de 3 662.66 (haut de s\u00e9ance) avec tenue sur ce niveau, objectif 3 710.06 (haut des 5 s\u00e9ances). Sous ce seuil, pas d'achat.",
-  "vente": "Chercher une vente sur rejet de la zone 3 649\u20133 663 (haut H1 3 649.46, haut de s\u00e9ance 3 662.66), ou sur cl\u00f4ture H1 sous 3 607.86 avec objectif 3 569.5. Invalidation : cl\u00f4ture H1 au-dessus de 3 662.66.",
+  "resume": "Biais vente : D1, momentum 60 jours et H4 sont baissiers, seule la H1 est haussi\u00e8re. La nuit n'a rien chang\u00e9 : l'Asie a boug\u00e9 de 2 $ seulement (3 635.93 \u00e0 3 637.93), et les plus hauts et plus bas de la veille ne sont pas touch\u00e9s. Aujourd'hui c'est No\u00ebl, sans annonce USD et sans doute peu de liquidit\u00e9, donc l'or peut rester coinc\u00e9 dans son range ou faire un mouvement brusque sans suite.",
+  "achat": "Achat contre le biais, seulement apr\u00e8s une cl\u00f4ture H1 au-dessus de 3 662.66 (haut de la veille 3 661.93 d\u00e9pass\u00e9) avec tenue sur ce niveau, objectif 3 710.06 ; sous 3 662.66, pas d'achat.",
+  "vente": "Vente sur rejet de la zone 3 649\u20133 663 (haut H1 3 649.46, haut de s\u00e9ance 3 662.66, o\u00f9 les stops sont regroup\u00e9s), ou sur cl\u00f4ture H1 sous 3 607.86 avec objectif 3 569.5 ; invalidation par une cl\u00f4ture H1 au-dessus de 3 662.66.",
   "niveaux": [
    "3 662.66 : haut de la s\u00e9ance, stops probables au-dessus, invalide la vente si cl\u00f4ture H1 au-dessus",
    "3 649.46 : haut H1 r\u00e9cent, premier niveau de rejet possible",
@@ -2625,14 +2625,14 @@
    "3 607.86 : bas de la s\u00e9ance, une cl\u00f4ture H1 dessous ouvre la baisse",
    "3 569.5 : double plancher (3 569.46 et 3 569.56), stops probables en dessous"
   ],
-  "eviter": "\u00c9viter de trader en plein milieu du range entre 3 607.86 et 3 649, et les premiers mouvements brusques peu liquides le jour de No\u00ebl. Aucune annonce USD n'est pr\u00e9vue, donc un mouvement sans catalyseur peut \u00eatre un faux signal. R\u00e9duire la taille ou rester \u00e0 l'\u00e9cart si Londres ne donne pas de direction claire.",
+  "eviter": "\u00c9vitez le milieu du range entre 3 607.86 et 3 649, o\u00f9 le prix se trouve (3 637.43), et les premiers mouvements brusques peu liquides de No\u00ebl ; r\u00e9duisez la taille ou restez \u00e0 l'\u00e9cart si Londres ne donne pas de direction claire.",
   "lecons": "L'\u00e9chantillon des derni\u00e8res 24 h est trop petit pour conclure : les deux trades envoy\u00e9s ont perdu (-1R chacun), alors que les gagnants \u00e9taient surtout des signaux silencieux (Tendance H1, Order block 5m), et sur 30 jours Confluence Pro 5m reste n\u00e9gatif (-6.36R sur 46 trades).",
   "fait": "2026-12-24",
   "votes": "Tendance D1 baissi\u00e8re \u00b7 momentum 60 jours n\u00e9gatif \u00b7 H4 baissi\u00e8re \u00b7 H1 haussi\u00e8re",
-  "quand": "24/12 21:31"
+  "quand": "25/12 08:01"
  },
  "plan_essais": 0,
- "matin": "2026-12-24",
+ "matin": "2026-12-25",
  "matin_essais": 0,
  "pris": {
   "15m|2026-12-18T13:15:00+00:00": 3,
