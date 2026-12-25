@@ -183,3 +183,6 @@ Pour revenir en arrière : même workflow avec `desactiver`.
 - Entrée à partir de 8h (Paris), 1 position, SL à 1 %, pas de TP, sortie vers 17h55.
 - Sans vote ni note de Claude. N'est jamais exécutée sur FTMO.
 - Réglages : bloc `balke` de config.json (`"actif": false` pour l'arrêter). Commande Telegram : `/balke`.
+
+## Lot par compte dans les annonces
+Chaque annonce affiche, pour la démo et pour FTMO : le solde, le nombre de positions et le lot que le bouton passerait, la perte au SL, et la raison si le bouton refusait le trade. Le calcul est refait au moment du clic.

@@ -1571,7 +1571,7 @@ def balke_manage(cfg, state, df5, now):
 def balke_open(cfg, state, d, day, sig, rg, now):
     """Passe l'ordre sur le compte démo (jamais ailleurs) : 1 position, SL, sans TP."""
     st = state["balke"]
-    demo_account(cfg)  # refuse tout compte non démo
+    info = demo_account(cfg)  # refuse tout compte non démo
     sym, spec = demo_symbol(cfg, state)
     side = "A" if sig == 1 else "V"
     tag = f"BALKE {day:%y%m%d} {side}"
@@ -1604,6 +1604,7 @@ def balke_open(cfg, state, d, day, sig, rg, now):
     send("\n".join([
         f"{'🟢 BUY' if sig == 1 else '🔴 SELL'} *XAUUSD · Range Balke* (compte démo)",
         f"Entrée : {px(entry)} · 1 position de {st['pos']['lot']:g} lot",
+        f"💼 Solde démo : {money0(float(info.get('balance', 0)))}",
         f"✋ SL : {px(sl)} (risque {risk:.0f} $) · pas de TP",
         "⏰ Sortie automatique vers 17h55",
         f"Range de la nuit : {pxr(rg[1])} - {pxr(rg[0])}, cassé par le {'haut' if sig == 1 else 'bas'}",
@@ -1764,6 +1765,114 @@ def entry_zone(t, cfg):
     return (e, e + w) if t["dir"] == -1 else (e - w, e)
 
 
+# ───────────────────────────── solde et lot de chaque compte, dans les annonces ─────────────────────────────
+# Mêmes calculs que demo_execute / ftmo_execute : ce qui est affiché est ce que le bouton passerait à cet instant.
+COMPTES = {}  # lectures des comptes, gardées 60 s pour ne pas interroger le broker plusieurs fois par annonce
+
+
+def money0(v):
+    return f"{v:,.0f} $".replace(",", " ")
+
+
+def lot_txt(v):
+    return f"{v:.2f}".replace(".", ",")
+
+
+def compte_lu(nom, cfg):
+    """Solde, fiche du symbole, cotation (et positions pour FTMO) d'un compte."""
+    old = COMPTES.get(nom)
+    if old and time.time() - old["lu"] < 60:
+        return old
+    state = DEMO["state"] if DEMO["state"] is not None else {}
+    out = dict(lu=time.time(), err=None)
+    try:
+        if nom == "demo":
+            info = demo_account(cfg)
+            sym, spec = demo_symbol(cfg, state)
+            q = mapi(cfg, "GET", f"/symbols/{urllib.parse.quote(sym)}/current-price") or {}
+        else:
+            d, f = ftmo_cfg(cfg), ftmo_state(state)
+            with ftmo_account_env():
+                info = ftmo_account(cfg)
+                sym, spec = demo_symbol({"demo": d}, {"demo": f})
+                q = mapi(cfg, "GET", f"/symbols/{urllib.parse.quote(sym)}/current-price") or {}
+                contract = float(spec.get("contractSize") or cfg.get("oz_per_lot", 100))
+                out.update(jour=ftmo_day_loss(f, info), ouvert=ftmo_open_risk(mapi(cfg, "GET", "/positions") or [], q, contract))
+        out.update(solde=float(info.get("balance", 0)), equite=float(info.get("equity", 0)), spec=spec, bid=float(q["bid"]), ask=float(q["ask"]))
+    except Exception as e:  # noqa: BLE001
+        out["err"] = str(e)[:120] or "erreur"
+        print(f"Compte {nom} illisible pour l'annonce ({e})")
+    COMPTES[nom] = out
+    return out
+
+
+def plan_demo(cfg, t, a):
+    """(nombre de positions, lot de chacune, perte au SL, raison du refus ou '')."""
+    d, spec, sg = demo_cfg(cfg), a["spec"], t["dir"]
+    price = a["ask"] if sg == 1 else a["bid"]
+    dist = (price - t["stop"]) * sg
+    n = 4 if int(d["positions"]) >= 4 else 3 if int(d["positions"]) == 3 else 1
+    contract = float(spec.get("contractSize") or cfg.get("oz_per_lot", 100))
+    step = float(spec.get("volumeStep") or 0.01)
+    vmin = float(spec.get("minVolume") or step)
+    vmax = min(float(spec.get("maxVolume") or 100), float(d["max_lots_par_position"]))
+    paliers = np.floor(a["solde"] / float(d["palier_usd"]) + 1e-9)
+    lots = round(float(min(vmax, np.floor(paliers * float(d["lot_par_palier"]) / step + 1e-9) * step)), 4)
+    cap = float(d["perte_max_usd_par_palier"])
+    loss = n * (dist + 0.40) * contract * float(d["lot_par_palier"])
+    why = ""
+    if dist <= 0 or (t["tp1"] - price) * sg <= 0 or (price - t["entry"]) * sg > d["ecart_max_r"] * t["risk"]:
+        why = "le prix a trop bougé"
+    elif lots < vmin - 1e-9:
+        why = "solde trop petit"
+    elif cap > 0 and loss > cap:
+        why = "SL trop loin"
+    return n, lots, n * lots * contract * max(dist, 0), why
+
+
+def plan_ftmo(cfg, t, a):
+    d, sg = ftmo_cfg(cfg), t["dir"]
+    price = a["ask"] if sg == 1 else a["bid"]
+    dist = (price - t["stop"]) * sg
+    n = 4 if int(d["positions"]) >= 4 else 3 if int(d["positions"]) == 3 else 1
+    contract = float(a["spec"].get("contractSize") or cfg.get("oz_per_lot", 100))
+    lots = float(d["lot"])
+    loss = n * (dist + 0.40) * contract * lots
+    worst = a["ouvert"] + loss
+    why = ""
+    if dist <= 0 or (t["tp1"] - price) * sg <= 0 or (price - t["entry"]) * sg > d["ecart_max_r"] * t["risk"]:
+        why = "le prix a trop bougé"
+    elif loss > d["perte_max_signal_usd"] + 1e-9:
+        why = f"SL trop loin, maximum {d['perte_max_signal_usd']:.0f} $ de perte"
+    elif a["jour"] >= d["stop_jour_usd"]:
+        why = "stop du jour atteint"
+    elif a["jour"] + worst > d["limite_jour_usd"]:
+        why = "limite du jour trop proche"
+    elif d["solde_initial"] - a["equite"] + worst > d["limite_totale_usd"]:
+        why = "perte totale trop proche"
+    return n, lots, n * lots * contract * max(dist, 0), why
+
+
+def comptes_lignes(t, cfg):
+    """Bloc « lot par compte » d'une annonce ; liste vide si aucun compte n'est relié."""
+    out = []
+    for nom, titre, on, plan in (("demo", "⚡ *Démo*", demo_on, plan_demo), ("ftmo", "🏆 *FTMO*", ftmo_on, plan_ftmo)):
+        if not on(cfg):
+            continue
+        a = compte_lu(nom, cfg)
+        if a["err"]:
+            out.append(f"{titre} : solde indisponible pour l'instant")
+            continue
+        n, lots, loss, why = plan(cfg, t, a)
+        out.append(f"{titre} · solde {money0(a['solde'])}\n   👉 {n} × {lot_txt(lots)} lot · perte au SL : {money0(loss)}"
+                   + (f"\n   🚫 Le bouton refuserait : {why}" if why else ""))
+        if nom == "ftmo":
+            d = ftmo_cfg(cfg)
+            left = max(a["equite"] - (float(d["solde_initial"]) - float(d["limite_totale_usd"])), 0)
+            out.append(f"   Perte du jour : {money0(max(a['jour'], 0))} · marge avant l'arrêt du bot : {money0(left)}")
+    return ["", "💼 *Lot par compte* (recalculé au clic)"] + out if out else []
+
+
 def format_signal(t, tf, cfg, verdict=None, note="", status=""):
     """Message de trade au format « PRÉVISION » (court), aussi pour les trades non validés (`status` en tête)."""
     sym = cfg.get("symbol_name", "XAUUSD")
@@ -1771,6 +1880,11 @@ def format_signal(t, tf, cfg, verdict=None, note="", status=""):
     st = stars_of(t, verdict)
     st_txt = f"{st:g}".replace(".", ",")
     ps = position_size(t, cfg)
+    try:
+        comptes = comptes_lignes(t, cfg)
+    except Exception as e:  # noqa: BLE001
+        comptes = []  # une annonce part toujours, même sans cette partie
+        print(f"Lot par compte impossible ({e})")
     lines = ([status, ""] if status else []) + [
         f"{'🟢' if t['dir'] == 1 else '🔴'} *PRÉVISION {'BUY' if t['dir'] == 1 else 'SELL'} {sym} (Gold)*",
         "",
@@ -1790,8 +1904,8 @@ def format_signal(t, tf, cfg, verdict=None, note="", status=""):
         "",
         f"Setup {st_txt} ⭐️",
         "",
-        f"_{METHOD_LABEL[method_of(t)]} · {tf} · "
-        + (f"{ps['lots']:.2f} lot_" if ps["lots"] >= ps["min_lot"] - 1e-9 else f"< {ps['min_lot']:.2f} lot_"),
+        f"_{METHOD_LABEL[method_of(t)]} · {tf}"
+        + ("_" if comptes else f" · {ps['lots']:.2f} lot_" if ps["lots"] >= ps["min_lot"] - 1e-9 else f" · < {ps['min_lot']:.2f} lot_"),
     ]
     if t.get("votes"):
         lines.append(vote_line(t["votes"]) if method_of(t) != "news" else "🗳️ Stratégies de fond (pour info) : "
@@ -1808,7 +1922,7 @@ def format_signal(t, tf, cfg, verdict=None, note="", status=""):
         lines.append(note)
     if (SPOT["ok"] is False) if method_of(t) == "carnet" else (SPOT["hl_ok"] is False):
         lines.append("⚠️ Prix non calés sur l'or au comptant : décalage possible avec ton MT5.")
-    return "\n".join(lines)
+    return "\n".join(lines + comptes)
 
 
 def format_event(ev, tf, cfg, source):
@@ -3696,7 +3810,7 @@ def run_carnet(cfg, state, cadre=None):
     add_followed(state, tf, t, dec, t["opened"])
 
 
-BOT_VERSION = "3.9-bot-balke"
+BOT_VERSION = "3.10-lots"
 
 
 def load_cadre(cfg):
@@ -3734,10 +3848,11 @@ def run_once(cfg, state):
             migrate_open_trades(cfg, state)
             state["last"] = {}  # nouvelle source de prix : on repart des bougies à venir, sans renvoyer le passé
         send(
-            "🆕 *Bot XAUUSD mis à jour (v3.9)*\n"
-            "• Cassure Asie, NR7 et CCI ±300 sont retirées\n"
-            "• Il reste tes stratégies habituelles et *Range Balke* (démo, 1 × 0,02 lot)\n"
-            "• Rien ne change sur le compte FTMO\n"
+            "🆕 *Bot XAUUSD mis à jour (v3.10)*\n"
+            "• 💼 Chaque annonce montre le solde de tes comptes démo et FTMO\n"
+            "• 👉 Le lot affiché est celui que le bouton passerait, avec la perte au SL\n"
+            "• 🚫 Si le bouton refuserait le trade, la raison est indiquée\n"
+            "• Les stratégies, les lots et les limites ne changent pas\n"
         )
         print(official_figures() or "Chiffres officiels : non disponibles")
     state["version"] = BOT_VERSION
