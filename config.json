@@ -131,13 +131,6 @@
     "sl_pct": 1.0,
     "entree_des_paris": "08:00"
   },
-  "strategies_demo": {
-    "actif": true,
-    "entree_des_paris": "08:00",
-    "asie": {"actif": true, "lot": 0.02},
-    "nr7": {"actif": true, "lot": 0.03},
-    "cci": {"actif": true, "lot": 0.01}
-  },
   "ftmo": {
     "actif": true,
     "execution_auto": true,
