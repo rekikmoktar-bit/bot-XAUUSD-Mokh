@@ -1,6 +1,6 @@
 {
  "last": {
-  "5m|ob": "2026-12-25T17:45:00+00:00",
+  "5m|ob": "2026-12-25T17:50:00+00:00",
   "15m": "2026-12-25T17:30:00+00:00",
   "15m|ob": "2026-12-25T17:30:00+00:00",
   "15m|ict": "2026-12-25T17:30:00+00:00",
@@ -2255,6 +2255,7 @@
   "5m|carnet|2026-12-25T09:55:00+00:00": "EVITER",
   "5m|carnet|2026-12-25T11:20:00+00:00": "RISQUE",
   "5m|carnet|2026-12-25T17:05:00+00:00": "VOTE",
+  "5m|carnet|2026-12-25T17:50:00+00:00": "VOTE",
   "5m|news|2026-12-23T13:30:00+00:00": "EVITER",
   "5m|ob|2026-12-07T23:45:00+00:00": "EVITER",
   "5m|ob|2026-12-08T05:10:00+00:00": "EVITER",
@@ -2305,7 +2306,7 @@
  "carnet": {
   "open": null,
   "checked": "2026-12-16T11:35:00+00:00",
-  "last_signal": "2026-12-25T17:05:00+00:00"
+  "last_signal": "2026-12-25T17:50:00+00:00"
  },
  "calage": [
   [
@@ -2491,7 +2492,7 @@
   "1h|tendance|2026-12-23T21:00:00+00:00": {
    "tf": "1h",
    "dec": "VOTE",
-   "checked": "2026-12-25T17:45:00+00:00",
+   "checked": "2026-12-25T17:50:00+00:00",
    "trade": {
     "dir": 1,
     "entry": 3625.1400000000003,
@@ -2531,7 +2532,7 @@
   "1h|tendance|2026-12-24T16:00:00+00:00": {
    "tf": "1h",
    "dec": "EVITER",
-   "checked": "2026-12-25T17:45:00+00:00",
+   "checked": "2026-12-25T17:50:00+00:00",
    "trade": {
     "dir": -1,
     "entry": 3632.17,
@@ -2571,7 +2572,7 @@
   "5m|ob|2026-12-24T17:30:00+00:00": {
    "tf": "5m",
    "dec": "VOTE",
-   "checked": "2026-12-25T17:45:00+00:00",
+   "checked": "2026-12-25T17:50:00+00:00",
    "trade": {
     "dir": 1,
     "entry": 3631.6749999999997,
@@ -2611,7 +2612,7 @@
   "15m|2026-12-24T18:15:00+00:00": {
    "tf": "15m",
    "dec": "VOTE",
-   "checked": "2026-12-25T17:45:00+00:00",
+   "checked": "2026-12-25T17:50:00+00:00",
    "trade": {
     "dir": 1,
     "entry": 3638.3599999999997,
@@ -2650,7 +2651,7 @@
   "5m|carnet|2026-12-25T17:05:00+00:00": {
    "tf": "5m",
    "dec": "VOTE",
-   "checked": "2026-12-25T17:45:00+00:00",
+   "checked": "2026-12-25T17:50:00+00:00",
    "trade": {
     "dir": 1,
     "entry": 3642.11,
@@ -2678,6 +2679,46 @@
     ],
     "trigger": "Mur acheteur \u00e0 3 641.50\u20133 642.00 (3.1\u00d7 la taille moyenne)",
     "detail": "Carnet Kraken PAXG/USD (3 lectures) : d\u00e9s\u00e9quilibre +45 % (acheteurs 2.3 oz / vendeurs 0.9 oz \u00e0 \u00b10.66 $) \u00b7 delta 15 min +0.21 oz sur 0.22 oz \u00e9chang\u00e9es \u00b7 spread 0.01 $ \u00b7 murs acheteurs : 3 641.50 (3.1\u00d7) \u00b7 murs vendeurs : aucun",
+    "votes": [
+     false,
+     false,
+     false,
+     true,
+     false
+    ]
+   }
+  },
+  "5m|carnet|2026-12-25T17:50:00+00:00": {
+   "tf": "5m",
+   "dec": "VOTE",
+   "checked": "2026-12-25T17:50:00+00:00",
+   "trade": {
+    "dir": 1,
+    "entry": 3641.44,
+    "stop": 3640.596593412683,
+    "sl0": 3640.596593412683,
+    "risk": 0.8434065873170766,
+    "tp1": 3642.283406587317,
+    "tp2": 3643.126813174634,
+    "tp3": 3643.9702197619513,
+    "hit1": false,
+    "hit2": false,
+    "remaining": 1.0,
+    "realized": 0.0,
+    "stop_r": -1.0,
+    "has_tp3": true,
+    "opened": "2026-12-25T17:50:00+00:00",
+    "method": "carnet",
+    "score": 5,
+    "checks": [
+     true,
+     true,
+     true,
+     true,
+     true
+    ],
+    "trigger": "Mur acheteur \u00e0 3 641.00\u20133 641.50 (3.9\u00d7 la taille moyenne)",
+    "detail": "Carnet Kraken PAXG/USD (3 lectures) : d\u00e9s\u00e9quilibre +51 % (acheteurs 2.5 oz / vendeurs 0.8 oz \u00e0 \u00b10.42 $) \u00b7 delta 15 min +0.14 oz sur 0.14 oz \u00e9chang\u00e9es \u00b7 spread 0.01 $ \u00b7 murs acheteurs : 3 641.00 (3.9\u00d7) \u00b7 murs vendeurs : aucun",
     "votes": [
      false,
      false,
