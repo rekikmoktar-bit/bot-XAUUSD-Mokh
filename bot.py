@@ -1489,6 +1489,170 @@ def demo_status(cfg, state):
 
 
 
+# ───────────────────────────── Range Balke : compte DÉMO seulement ─────────────────────────────
+# Stratégie mécanique à part : elle n'utilise ni les votes, ni la note de Claude, ni TP1-TP4, et ne touche jamais à FTMO.
+# Range 3h05-6h05 heure serveur MT5 (New York + 7 h). Prix au-dessus : achat. En dessous : vente. 1 achat et 1 vente par jour.
+# SL à 1 %, sortie à 18h55 serveur (17h55 à Paris la plupart du temps). Réglages : bloc "balke" de config.json.
+BALKE_DEFAULTS = {"actif": False, "lot": 0.02, "sl_pct": 1.0, "entree_des_paris": "08:00", "essais_max": 3}
+BALKE_RANGE = (185, 365)   # minutes, heure serveur
+BALKE_FIN = 18 * 60 + 55
+
+
+def balke_cfg(cfg):
+    return {**BALKE_DEFAULTS, **(cfg.get("balke") or {})}
+
+
+def server_clock(ts):
+    """Heure serveur MT5 (New York + 7 h) : (date, minutes depuis minuit)."""
+    s = ts.tz_convert(NY).tz_localize(None) + pd.Timedelta(hours=7)
+    return s.date(), s.hour * 60 + s.minute
+
+
+def balke_range(df5, day):
+    """Plus haut / plus bas des bougies 5m de 3h05 à 6h05 (serveur) du jour, ou None s'il en manque trop."""
+    s = df5.index.tz_convert(NY).tz_localize(None) + pd.Timedelta(hours=7)
+    mn = s.hour * 60 + s.minute
+    w = df5[(s.date == day) & (mn >= BALKE_RANGE[0]) & (mn < BALKE_RANGE[1])]
+    if len(w) < 30:  # 36 bougies attendues
+        return None
+    return float(w["High"].max()), float(w["Low"].min())
+
+
+def balke_quote(cfg, state):
+    """(bid, ask) du broker démo ; à défaut la cotation au comptant."""
+    if demo_on(cfg):
+        try:
+            sym, _ = demo_symbol(cfg, state)
+            q = mapi(cfg, "GET", f"/symbols/{urllib.parse.quote(sym)}/current-price") or {}
+            return float(q["bid"]), float(q["ask"])
+        except (DemoError, KeyError, TypeError, ValueError) as e:
+            print(f"Balke : cotation démo illisible ({e})")
+    return SPOT["bid"], SPOT["ask"]
+
+
+def balke_end(state, pos, price, why):
+    """Clôt le trade dans l'état du bot et envoie le résultat."""
+    gain = (price - pos["entree"]) * pos["dir"]
+    st = state["balke"]
+    st["pos"] = None
+    st["trades"] = (st.get("trades", []) + [dict(pos, sortie=round(price, 2), gain=round(gain, 2), raison=why,
+                                                 fin=pd.Timestamp.now(tz="UTC").isoformat())])[-400:]
+    usd_ = gain * pos["lot"] * pos["contrat"]
+    send(f"{'✅' if gain > 0 else '❌'} *Range Balke terminé* ({why})\n"
+         f"{'BUY' if pos['dir'] == 1 else 'SELL'} {px(pos['entree'])} → {px(price)}\n"
+         f"Résultat estimé : {usd(usd_)} pour {pos['lot']:g} lot ({rtxt(gain / pos['risque'])}), hors frais")
+
+
+def balke_manage(cfg, state, df5, now):
+    """Suit la position ouverte : SL chez le broker, fermeture à l'heure de sortie (réessayée à chaque passage)."""
+    pos = state["balke"]["pos"]
+    mine = [p for p in _positions() if p["id"] == pos["id"]]
+    if not mine:
+        seen = df5[df5.index >= pd.Timestamp(pos["t"]).floor("5min")] if df5 is not None else None
+        touched = seen is not None and len(seen) and (seen["Low"].min() <= pos["sl"] + 1 if pos["dir"] == 1
+                                                      else seen["High"].max() >= pos["sl"] - 1)
+        bid, ask = balke_quote(cfg, state)
+        price = pos["sl"] if touched else (bid if pos["dir"] == 1 else ask) or pos["entree"]
+        balke_end(state, pos, price, "SL touché" if touched else "position fermée hors du bot")
+        return
+    day, mn = server_clock(now)
+    if str(day) == pos["jour"] and mn < BALKE_FIN:
+        return
+    bid, ask = balke_quote(cfg, state)
+    # clé propre à chaque passage : un refus passé ne bloque pas l'essai suivant, et une position fermée ne peut pas l'être deux fois
+    res = bs_call("POST", f"/positions/{pos['id']}/close", dict(volume=mine[0]["volume"]),
+                  key=f"balke-close-{pos['id']}-{now.strftime('%Y%m%d%H%M')}") or {}
+    if res.get("state") not in ("completed", "placed", "partial") or any(p["id"] == pos["id"] for p in _positions()):
+        raise DemoError(f"position {pos['id']} pas encore fermée ({res.get('state', '?')} {res.get('message', '')})")
+    price = float((res.get("result") or {}).get("price") or 0) or (bid if pos["dir"] == 1 else ask) or pos["entree"]
+    balke_end(state, pos, price, "sortie de 17h55")
+
+
+def balke_open(cfg, state, d, day, sig, rg, now):
+    """Passe l'ordre sur le compte démo (jamais ailleurs) : 1 position, SL, sans TP."""
+    st = state["balke"]
+    demo_account(cfg)  # refuse tout compte non démo
+    sym, spec = demo_symbol(cfg, state)
+    side = "A" if sig == 1 else "V"
+    tag = f"BALKE {day:%y%m%d} {side}"
+    contract = float(spec.get("contractSize") or cfg.get("oz_per_lot", 100))
+    digits = int(spec.get("digits") or 2)
+    found = [p for p in _positions() if tag in str(p.get("comment", ""))]
+    if not found:
+        n = st["essais"].get(side, 0) + 1
+        if n > int(d["essais_max"]):
+            return
+        st["essais"][side] = n
+        bid, ask = balke_quote(cfg, state)
+        price = float(ask if sig == 1 else bid)
+        res = bs_call("POST", "/orders", dict(symbol=sym, type="buy" if sig == 1 else "sell", volume=float(d["lot"]),
+                                              sl=round(price * (1 - sig * float(d["sl_pct"]) / 100), digits), comment=tag),
+                      key=f"{tag}-{n}".replace(" ", "-")) or {}
+        found = [p for p in _positions() if tag in str(p.get("comment", ""))]
+        if not found:
+            r = res.get("result") or {}
+            if res.get("state") not in ("completed", "placed", "partial") or not (r.get("position") or r.get("order")):
+                raise DemoError(f"ordre non confirmé ({res.get('state', '?')} {res.get('message', '')})")
+            found = [dict(id=str(r.get("position") or r.get("order")), openPrice=r.get("price") or price, volume=d["lot"], stopLoss=None)]
+    p = found[0]
+    entry = float(p.get("openPrice") or 0)
+    sl = float(p.get("stopLoss") or 0) or round(entry * (1 - sig * float(d["sl_pct"]) / 100), digits)
+    st["faits"].append(side)
+    st["pos"] = dict(id=p["id"], dir=sig, entree=entry, sl=sl, risque=abs(entry - sl), lot=float(p.get("volume") or d["lot"]),
+                     contrat=contract, jour=str(day), t=now.isoformat())
+    risk = abs(entry - sl) * st["pos"]["lot"] * contract
+    send("\n".join([
+        f"{'🟢 BUY' if sig == 1 else '🔴 SELL'} *XAUUSD · Range Balke* (compte démo)",
+        f"Entrée : {px(entry)} · 1 position de {st['pos']['lot']:g} lot",
+        f"✋ SL : {px(sl)} (risque {risk:.0f} $) · pas de TP",
+        "⏰ Sortie automatique vers 17h55",
+        f"Range de la nuit : {pxr(rg[1])} - {pxr(rg[0])}, cassé par le {'haut' if sig == 1 else 'bas'}",
+        "_Stratégie mécanique en test : sans vote ni note de Claude. Rien n'est passé sur FTMO._"]))
+
+
+def run_balke(cfg, state, df5):
+    d = balke_cfg(cfg)
+    st = state.setdefault("balke", {"pos": None, "trades": []})
+    if not demo_on(cfg) or not (d["actif"] or st.get("pos")):
+        return
+    now = pd.Timestamp.now(tz="UTC")
+    if not spot_open_mask(pd.DatetimeIndex([now]))[0]:
+        return
+    if st.get("pos"):
+        balke_manage(cfg, state, df5, now)
+        return
+    if not d["actif"] or df5 is None:
+        return
+    day, mn = server_clock(now)
+    if st.get("jour") != str(day):
+        st.update(jour=str(day), faits=[], essais={})
+    h, m_ = map(int, d["entree_des_paris"].split(":"))
+    p = now.tz_convert(PARIS)
+    if day.weekday() > 4 or not (BALKE_RANGE[1] <= mn < BALKE_FIN) or p.hour * 60 + p.minute < h * 60 + m_:
+        return
+    rg = balke_range(df5, day)
+    bid, ask = balke_quote(cfg, state)
+    if rg is None or not bid or not ask:
+        print("Balke : range ou cotation indisponible")
+        return
+    sig = 1 if bid > rg[0] and "A" not in st["faits"] else -1 if bid < rg[1] and "V" not in st["faits"] else 0
+    print(f"Balke : range {rg[1]:.2f} - {rg[0]:.2f} · prix {bid:.2f} · {'signal' if sig else 'attente'}")
+    if sig:
+        balke_open(cfg, state, d, day, sig, rg, now)
+
+
+def balke_status(cfg, state):
+    """Réponse à /balke."""
+    d, st = balke_cfg(cfg), state.get("balke") or {}
+    tr, pos = st.get("trades") or [], st.get("pos")
+    tot = sum(t["gain"] * t["lot"] * t["contrat"] for t in tr)
+    win = sum(t["gain"] > 0 for t in tr)
+    lines = [f"📦 *Range Balke* · {'✅ actif' if d['actif'] else '❌ arrêté'} · démo seulement · 1 × {d['lot']:g} lot · SL {d['sl_pct']:g} %",
+             (f"En cours : {'BUY' if pos['dir'] == 1 else 'SELL'} à {px(pos['entree'])} · SL {px(pos['sl'])}" if pos else "Aucun trade en cours"),
+             f"Terminés : {len(tr)}" + (f" · {win} gagnants ({100 * win / len(tr):.0f} %) · {usd(tot)} hors frais (estimé)" if tr else "")]
+    return "\n".join(lines)
+
+
 # ───────────────────────────── messages (en français) ─────────────────────────────
 def px(p):
     return f"{p:,.2f}".replace(",", " ")
@@ -3532,7 +3696,7 @@ def run_carnet(cfg, state, cadre=None):
     add_followed(state, tf, t, dec, t["opened"])
 
 
-BOT_VERSION = "3.6-tp4"
+BOT_VERSION = "3.7-balke"
 
 
 def load_cadre(cfg):
@@ -3570,13 +3734,11 @@ def run_once(cfg, state):
             migrate_open_trades(cfg, state)
             state["last"] = {}  # nouvelle source de prix : on repart des bougies à venir, sans renvoyer le passé
         send(
-            "🆕 *Bot XAUUSD mis à jour (v3.5)*\n"
-            "• ⚡ Compte démo PU Prime (Brokersocket) : exécution automatique des trades 5/5 (hors nuit) et À PRENDRE\n"
-            "• Lot par position : 0,01 par tranche de 2000 $ de solde (0,50 à 100 000 $)\n"
-            "• ⚡ Bouton « Exécuter sur démo » sous chaque trade : exécution immédiate\n"
-            "• Break-even après TP1, SL au TP1 après TP2, positions fermées quand le bot clôt le trade\n"
-            "• /demo : solde, positions et réglages du compte démo\n"
-            "• Tes réglages actuels ne changent pas ; le compte démo se règle dans le bloc « demo » de config.json\n"
+            "🆕 *Bot XAUUSD mis à jour (v3.7)*\n"
+            "• 📦 Nouvelle stratégie *Range Balke*, sur le compte démo seulement : 1 position de 0,02 lot\n"
+            "• Cassure du range de la nuit (2h05-5h05), entrée à partir de 8h, SL à 1 %, sortie vers 17h55\n"
+            "• /balke : trade en cours et résultats\n"
+            "• Tes autres stratégies et le compte FTMO ne changent pas\n"
         )
         print(official_figures() or "Chiffres officiels : non disponibles")
     state["version"] = BOT_VERSION
@@ -3641,6 +3803,14 @@ def run_once(cfg, state):
                 scan_method(df, x, tf, method, cfg, source, state)
             except Exception as e:  # noqa: BLE001
                 print(f"{tf} {METHOD_LABEL[method]} : erreur ({e})")
+    try:
+        run_balke(cfg, state, data["5m"][0] if "5m" in data else None)
+    except Exception as e:  # noqa: BLE001
+        print(f"Balke : erreur ({e})")
+        day = pd.Timestamp.now(tz=PARIS).strftime("%Y-%m-%d %p")
+        if state.get("balke", {}).get("alerte") != day:  # au plus une alerte par demi-journée
+            state.setdefault("balke", {"pos": None, "trades": []})["alerte"] = day
+            send(f"⚠️ Range Balke (démo) : {str(e)[:200]}. Je réessaie au prochain passage ; vérifie ton compte démo.")
     if cfg.get("carnet_enabled", True) and cadre is not None:
         try:
             run_carnet(cfg, state, cadre)
@@ -3825,6 +3995,7 @@ HELP = ("🤖 *Commandes du bot XAUUSD*\n"
         "/plan : refait l'analyse du soir maintenant\n"
         "/bilan : bilan de la semaine en cours\n"        "/r : tes R de la semaine (trades que tu as pris : 1 ou 3 positions)\n"
         "/demo : compte démo PU Prime (solde, positions, réglages)\n"
+        "/balke : stratégie Range Balke sur la démo (trade en cours, résultats)\n"
         "/ftmo : compte FTMO (solde, perte du jour, positions)\n"
         "/aide : cette liste\n"
         "Le bot se lance toutes les 5 minutes : la réponse arrive dans les 5 minutes "
@@ -3908,6 +4079,8 @@ def check_commands(cfg, state, wait=0):
             todo.append("plan")
         elif cmd in ("/demo", "demo", "/démo"):
             todo.append("demo")
+        elif cmd in ("/balke", "balke"):
+            todo.append("balke")
         elif cmd in ("/ftmo", "ftmo"):
             todo.append("ftmo")
         elif cmd in ("/aide", "aide", "/help", "/start"):
@@ -3920,6 +4093,8 @@ def check_commands(cfg, state, wait=0):
             maybe_weekly_report(state, cfg, force=True)
         elif c == "demo":
             send(demo_status(cfg, state))
+        elif c == "balke":
+            send(balke_status(cfg, state))
         elif c == "ftmo":
             send(ftmo_status(cfg, state))
         elif c == "mesr":
