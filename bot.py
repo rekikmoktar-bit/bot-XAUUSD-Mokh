@@ -2996,11 +2996,13 @@ f"Entrée {px(t['entry'])} · SL {px(t['sl0'])} (risque {t['risk']:.2f} $ = 1R) 
     content.append({"type": "text", "text": trade_txt})
     verdict, err = call_claude(cfg, SYSTEM_PROMPT, content, max(1500, int(cfg.get("ai_max_tokens", 600))), need="note")
     if verdict is None:
+        print(f"Note de Claude : échec ({err})")
         return None, err
     note = int(round(float(verdict["note"])))
     if not 1 <= note <= 10:
         return None, f"API Claude : note invalide ({verdict['note']})"
     verdict["note"] = note
+    print(f"Note de Claude : {note}/10 · {verdict.get('analyse', 'analyse absente')}")
     verdict["decision"] = tier_of(note, cfg)  # la décision vient toujours de la note
     return verdict, None
 
@@ -3028,7 +3030,7 @@ def call_claude(cfg, system, content, max_tokens, need):
             if i == -1 or j <= i:
                 last_err = f"API Claude : pas de JSON (stop={resp.get('stop_reason')}) : {text[:200] or 'texte vide'}"
                 continue
-            out = json.loads(text[i: j + 1])
+            out = json.loads(text[i: j + 1], strict=False)  # accepte un retour à la ligne dans l'analyse
             if not out.get(need):
                 last_err = f"API Claude : champ « {need} » absent"
                 continue
@@ -4224,7 +4226,8 @@ def run_test(cfg, state=None):
     else:
         news, _ = news_around(df.index[-1])
         png = chart_png(df, x, t, tf, cfg)
-        verdict, err = ask_claude(png, market_context(df, x, t, tf, news, tm_txt), t, tf, cfg)
+        verdict, err = ask_claude(png, market_context(df, x, t, tf, news, tm_txt) + cas_semblables(t, tf, df.index[-1])
+                                  + bilan_notes(state or {}), t, tf, cfg)
         if verdict is None:
             item(False, "Claude", err[:200])
         else:
