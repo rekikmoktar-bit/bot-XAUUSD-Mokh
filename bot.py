@@ -1653,6 +1653,262 @@ def balke_status(cfg, state):
     return "\n".join(lines)
 
 
+# ───────────────────────────── Cassure Asie, NR7 et CCI ±300 : compte DÉMO seulement ─────────────────────────────
+# Trois stratégies mécaniques à part, comme Range Balke : ni votes, ni note de Claude, jamais sur FTMO.
+#   asie : range 20h-0h (New York). Prix au-dessus : achat, en dessous : vente. SL de l'autre côté du range.
+#   nr7  : le lendemain du jour le plus étroit des 7 derniers, cassure de son haut ou de son bas. SL de l'autre côté.
+#   cci  : CCI(20) en H1 qui passe +300 (achat) ou -300 (vente). SL à 1 ATR journalier, TP1 à TP4 à 1R-4R,
+#          SL à l'entrée après TP1, au TP1 après TP2, au TP2 après TP3.
+# asie et nr7 : 1 achat et 1 vente par jour au plus, sortie vers 22h30 (Paris). Réglages : bloc "strategies_demo" de config.json.
+MECA = {"asie": dict(nom="Cassure Asie", code="ASIE", n=1), "nr7": dict(nom="NR7", code="NR7", n=1),
+        "cci": dict(nom="CCI ±300", code="CCI", n=4)}
+MECA_DEFAULTS = {"actif": False, "entree_des_paris": "08:00", "essais_max": 3,
+                 "asie": {"actif": True, "lot": 0.02}, "nr7": {"actif": True, "lot": 0.03}, "cci": {"actif": True, "lot": 0.01}}
+MECA_FIN = 23 * 60 + 30         # 16h30 à New York : avant la fermeture et le swap
+MECA_DERNIERE_ENTREE = 21 * 60  # 14h à New York
+
+
+def meca_cfg(cfg):
+    u = cfg.get("strategies_demo") or {}
+    return {**MECA_DEFAULTS, **u, **{k: {**MECA_DEFAULTS[k], **(u.get(k) or {})} for k in MECA}}
+
+
+def server_index(idx):
+    return idx.tz_convert(NY).tz_localize(None) + pd.Timedelta(hours=7)
+
+
+def server_days(h1, today):
+    """Bougies journalières terminées (jour serveur MT5), sans les bribes de jours fériés."""
+    d = server_index(h1.index).date
+    g = h1.groupby(d)
+    days = pd.DataFrame({"Open": g["Open"].first(), "High": g["High"].max(), "Low": g["Low"].min(), "Close": g["Close"].last()})
+    return days[(g.size() >= 3).to_numpy() & (days.index < today)]
+
+
+def meca_signal(key, st, df5, h1, bid, now):
+    """Signal du moment : dict(sens, cle, sl) ou dict(sens, cle, atr), ou None."""
+    day, mn = server_clock(now)
+    if key in ("asie", "nr7"):
+        if mn >= MECA_DERNIERE_ENTREE:
+            return None
+        if key == "asie":
+            s = server_index(df5.index)
+            m_ = s.hour * 60 + s.minute
+            w = df5[(s.date == day) & (m_ >= 180) & (m_ < 420)]
+            if mn < 420 or len(w) < 40:  # 48 bougies attendues
+                return None
+            hi, lo = float(w["High"].max()), float(w["Low"].min())
+        else:
+            days = server_days(h1, day).tail(7)
+            if mn < 65 or len(days) < 7:
+                return None
+            rg = days["High"] - days["Low"]
+            if rg.iloc[-1] > rg.min() + 1e-9:
+                return None
+            hi, lo = float(days["High"].iloc[-1]), float(days["Low"].iloc[-1])
+        if bid > hi and "A" not in st["faits"]:
+            return dict(sens=1, cle="A", sl=lo)
+        if bid < lo and "V" not in st["faits"]:
+            return dict(sens=-1, cle="V", sl=hi)
+        return None
+    last = h1.index[-1]
+    if now - (last + pd.Timedelta(hours=1)) > pd.Timedelta(minutes=30) or st.get("vu") == last.isoformat():
+        return None
+    tp = (h1["High"] + h1["Low"] + h1["Close"]) / 3
+    ma = tp.rolling(20).mean()
+    md = tp.tail(22).rolling(20).apply(lambda v: np.abs(v - v.mean()).mean(), raw=True)
+    cci = ((tp - ma) / (0.015 * md)).tail(2)
+    a, b = float(cci.iloc[0]), float(cci.iloc[1])
+    sig = 1 if b > 300 and a <= 300 else -1 if b < -300 and a >= -300 else 0
+    days = server_days(h1, day)
+    if not sig or len(days) < 40:
+        return None
+    return dict(sens=sig, cle=f"{'A' if sig == 1 else 'V'}{last:%H}", atr=float(rma(true_range(days), 20).iloc[-1]), bougie=last.isoformat())
+
+
+def meca_close(cfg, state, key, pos, legs, why, now):
+    """Ferme les positions restantes, puis clôt le trade. Une erreur est réessayée au passage suivant."""
+    bid, ask = balke_quote(cfg, state)
+    price = (bid if pos["dir"] == 1 else ask) or pos["entree"]
+    for p in legs:
+        bs_call("POST", f"/positions/{p['id']}/close", dict(volume=p["volume"]),
+                key=f"meca-close-{p['id']}-{now.strftime('%Y%m%d%H%M')}")
+    left = {p["id"] for p in _positions()}
+    for g in pos["jambes"]:
+        if g["sortie"] is None and g["id"] not in left:
+            g["sortie"] = price
+    if any(g["sortie"] is None for g in pos["jambes"]):
+        raise DemoError("fermeture non confirmée")
+    meca_end(state, key, why)
+
+
+def meca_end(state, key, why):
+    st = state["meca"][key]
+    pos, st["pos"] = st["pos"], None
+    gains = [(g["sortie"] - g["entree"]) * pos["dir"] for g in pos["jambes"]]
+    total = sum(gains) * pos["lot"] * pos["contrat"]
+    st["trades"] = (st.get("trades", []) + [dict(t=pos["t"], fin=pd.Timestamp.now(tz="UTC").isoformat(), dir=pos["dir"], lot=pos["lot"],
+                                                 usd=round(total, 2), r=round(sum(gains) / pos["risque"], 2), raison=why)])[-400:]
+    send(f"{'✅' if total > 0 else '❌'} *{MECA[key]['nom']} terminé* ({why})\n"
+         f"{'BUY' if pos['dir'] == 1 else 'SELL'} à {px(pos['entree'])} · {len(gains)} × {pos['lot']:g} lot\n"
+         f"Résultat estimé : {usd(total)} ({rtxt(sum(gains) / pos['risque'])}), hors frais")
+
+
+def meca_manage(cfg, state, key, df5, now):
+    pos = state["meca"][key]["pos"]
+    d, R, e = pos["dir"], pos["risque"], pos["entree"]
+    live = {p["id"]: p for p in _positions()}
+    legs = [live[g["id"]] for g in pos["jambes"] if g["id"] in live]
+    bid, ask = balke_quote(cfg, state)
+    price = (bid if d == 1 else ask) or e
+    t0 = pd.Timestamp(pos["t"])
+    seen = df5[df5.index >= t0] if df5 is not None else None  # bougies entièrement après l'entrée
+    best = (price - e) * d
+    if seen is not None and len(seen):
+        best = max(best, float((seen["High"].max() - e) if d == 1 else (e - seen["Low"].min())))
+    pos["max"] = round(max(pos.get("max", 0.0), best), 2)
+    wide = df5[df5.index >= t0.floor("5min")] if df5 is not None else None
+    worst = price if wide is None or not len(wide) else float(wide["Low"].min() if d == 1 else wide["High"].max())
+    for g in pos["jambes"]:
+        if g["sortie"] is None and g["id"] not in live:
+            if g["tp"] and (pos["max"] >= abs(g["tp"] - e) - 1 or legs):  # les autres vivent encore : c'est bien le TP
+                g["sortie"] = g["tp"]
+            else:
+                g["sortie"] = pos["sl"] if (min(worst, price) <= pos["sl"] + 1 if d == 1 else max(worst, price) >= pos["sl"] - 1) else price
+    if not legs:
+        meca_end(state, key, "TP4 touché" if pos["jambes"][-1]["tp"] and pos["jambes"][-1]["sortie"] == pos["jambes"][-1]["tp"]
+                 else "SL touché" if pos["jambes"][-1]["sortie"] == pos["sl"] else "SL touché ou fermé à la main")
+        return
+    if key != "cci":
+        day, mn = server_clock(now)
+        if str(day) != pos["jour"] or mn >= MECA_FIN:
+            meca_close(cfg, state, key, pos, legs, "sortie de 22h30", now)
+        return
+    hit = max(sum(g["sortie"] is not None for g in pos["jambes"]), int((pos["max"] + 1e-9) / R))
+    stage = min(3, hit)
+    if stage <= pos.get("palier", 0):
+        return
+    new_sl = round(e + d * (stage - 1) * R, pos["digits"])
+    if (price - new_sl) * d <= 0:
+        meca_close(cfg, state, key, pos, legs, f"retour au SL après TP{stage}", now)
+        return
+    for p in legs:
+        r = bs_call("PATCH", f"/positions/{p['id']}", dict(sl=new_sl, tp=p["takeProfit"]),
+                    key=f"meca-sl-{p['id']}-{new_sl}-{now.strftime('%Y%m%d%H%M')}") or {}
+        if r.get("state") not in ("completed", "placed", "partial"):
+            raise DemoError(f"SL non déplacé ({r.get('state', '?')} {r.get('message', '')})")
+    pos["palier"], pos["sl"] = stage, new_sl
+    send(f"🎯 *{MECA[key]['nom']}* : TP{stage} atteint, SL déplacé à {px(new_sl)} sur {len(legs)} position(s).")
+
+
+def meca_open(cfg, state, d, key, sig, now):
+    st, mc = state["meca"][key], MECA[key]
+    demo_account(cfg)  # refuse tout compte non démo
+    sym, spec = demo_symbol(cfg, state)
+    digits, contract = int(spec.get("digits") or 2), float(spec.get("contractSize") or cfg.get("oz_per_lot", 100))
+    day, _ = server_clock(now)
+    n, lot, s = mc["n"], float(d[key]["lot"]), sig["sens"]
+    tag = f"{mc['code']} {day:%y%m%d} {sig['cle']}"
+    names = [f"{tag} {j}/{n}" for j in range(1, n + 1)]
+    here = {c: p for p in _positions() for c in names if c in str(p.get("comment", ""))}
+    k = st["essais"].get(sig["cle"], 0) + 1
+    err = None
+    if len(here) < n and k <= int(d["essais_max"]):
+        st["essais"][sig["cle"]] = k
+        bid, ask = balke_quote(cfg, state)
+        price = float(ask if s == 1 else bid)
+        sl = sig["sl"] if "sl" in sig else price - s * sig["atr"]
+        R = (price - sl) * s
+        if R <= 1:
+            return
+        for j, c in enumerate(names, 1):
+            if c in here:
+                continue
+            body = dict(symbol=sym, type="buy" if s == 1 else "sell", volume=lot, sl=round(sl, digits), comment=c)
+            if n > 1:
+                body["tp"] = round(price + s * j * R, digits)
+            try:
+                r = bs_call("POST", "/orders", body, key=f"{c}-{k}".replace(" ", "-").replace("/", "-")) or {}
+                if r.get("state") not in ("completed", "placed", "partial"):
+                    raise DemoError(f"ordre refusé ({r.get('state', '?')} {r.get('message', '')})")
+            except DemoError as e:
+                err = e
+                break
+        here = {c: p for p in _positions() for c in names if c in str(p.get("comment", ""))}
+    if not here:
+        if err:
+            raise err
+        return
+    legs = [here[c] for c in names if c in here]
+    e = float(legs[0]["openPrice"])
+    sl = float(legs[0].get("stopLoss") or 0) or (sig["sl"] if "sl" in sig else e - s * sig["atr"])
+    R = abs(e - sl)
+    st["faits"].append(sig["cle"])
+    if sig.get("bougie"):
+        st["vu"] = sig["bougie"]
+    st["pos"] = dict(dir=s, entree=e, sl=sl, risque=R, lot=lot, contrat=contract, digits=digits, jour=str(day), t=now.isoformat(), palier=0,
+                     max=0.0, jambes=[dict(id=p["id"], entree=float(p["openPrice"]), tp=float(p.get("takeProfit") or 0) or None, sortie=None)
+                                      for p in legs])
+    tps = [g["tp"] for g in st["pos"]["jambes"] if g["tp"]]
+    send("\n".join([
+        f"{'🟢 BUY' if s == 1 else '🔴 SELL'} *XAUUSD · {mc['nom']}* (compte démo)",
+        f"Entrée : {px(e)} · {len(legs)} position(s) de {lot:g} lot",
+        f"✋ SL : {px(sl)} (risque {R * lot * contract * len(legs):.0f} $)",
+        ("🎯 TP : " + " / ".join(px(v) for v in tps)) if tps else "⏰ Pas de TP, sortie automatique vers 22h30",
+        "_Stratégie mécanique en test : sans vote ni note de Claude. Rien n'est passé sur FTMO._"]))
+    if err:
+        send(f"⚠️ {mc['nom']} : {len(legs)} position(s) sur {n} passée(s) ({err}).")
+
+
+def run_meca(cfg, state, df5, h1):
+    """Un passage des trois stratégies. Une erreur sur l'une n'arrête pas les autres."""
+    d = meca_cfg(cfg)
+    book = state.setdefault("meca", {})
+    if not demo_on(cfg):
+        return
+    now = pd.Timestamp.now(tz="UTC")
+    if not spot_open_mask(pd.DatetimeIndex([now]))[0]:
+        return
+    day, _ = server_clock(now)
+    p = now.tz_convert(PARIS)
+    h, m_ = map(int, d["entree_des_paris"].split(":"))
+    for key, mc in MECA.items():
+        st = book.setdefault(key, {"pos": None, "trades": []})
+        try:
+            if st.get("pos"):
+                meca_manage(cfg, state, key, df5, now)
+                continue
+            if not (d["actif"] and d[key]["actif"]) or df5 is None or h1 is None or not len(h1):
+                continue
+            if st.get("jour") != str(day):
+                st.update(jour=str(day), faits=[], essais={})
+            if day.weekday() > 4 or p.hour * 60 + p.minute < h * 60 + m_:
+                continue
+            bid, _ = balke_quote(cfg, state)
+            sig = meca_signal(key, st, df5, h1, bid, now) if bid else None
+            print(f"{mc['nom']} : {'signal' if sig else 'attente'}")
+            if sig:
+                meca_open(cfg, state, d, key, sig, now)
+        except Exception as e:  # noqa: BLE001
+            print(f"{mc['nom']} : erreur ({e})")
+            half = p.strftime("%Y-%m-%d %p")
+            if st.get("alerte") != half:  # au plus une alerte par demi-journée
+                st["alerte"] = half
+                send(f"⚠️ {mc['nom']} (démo) : {str(e)[:200]}. Je réessaie au prochain passage ; vérifie ton compte démo.")
+
+
+def meca_status(cfg, state):
+    """Réponse à /strategies : les 4 stratégies mécaniques de la démo."""
+    d, lines = meca_cfg(cfg), [balke_status(cfg, state)]
+    for key, mc in MECA.items():
+        st = (state.get("meca") or {}).get(key) or {}
+        tr, pos = st.get("trades") or [], st.get("pos")
+        lines.append(f"📦 *{mc['nom']}* · {'✅ actif' if d['actif'] and d[key]['actif'] else '❌ arrêté'} · {mc['n']} × {d[key]['lot']:g} lot\n"
+                     + (f"En cours : {'BUY' if pos['dir'] == 1 else 'SELL'} à {px(pos['entree'])} · SL {px(pos['sl'])}\n" if pos else "Aucun trade en cours\n")
+                     + f"Terminés : {len(tr)}" + (f" · {sum(t['usd'] > 0 for t in tr)} gagnants · {usd(sum(t['usd'] for t in tr))} hors frais (estimé)" if tr else ""))
+    return "\n\n".join(lines)
+
+
 # ───────────────────────────── messages (en français) ─────────────────────────────
 def px(p):
     return f"{p:,.2f}".replace(",", " ")
@@ -3696,7 +3952,7 @@ def run_carnet(cfg, state, cadre=None):
     add_followed(state, tf, t, dec, t["opened"])
 
 
-BOT_VERSION = "3.7-balke"
+BOT_VERSION = "3.8-strategies"
 
 
 def load_cadre(cfg):
@@ -3734,11 +3990,11 @@ def run_once(cfg, state):
             migrate_open_trades(cfg, state)
             state["last"] = {}  # nouvelle source de prix : on repart des bougies à venir, sans renvoyer le passé
         send(
-            "🆕 *Bot XAUUSD mis à jour (v3.7)*\n"
-            "• 📦 Nouvelle stratégie *Range Balke*, sur le compte démo seulement : 1 position de 0,02 lot\n"
-            "• Cassure du range de la nuit (2h05-5h05), entrée à partir de 8h, SL à 1 %, sortie vers 17h55\n"
-            "• /balke : trade en cours et résultats\n"
-            "• Tes autres stratégies et le compte FTMO ne changent pas\n"
+            "🆕 *Bot XAUUSD mis à jour (v3.8)*\n"
+            "• 📦 3 stratégies de plus, sur le compte démo seulement :\n"
+            "• Cassure Asie (1 × 0,02 lot) · NR7 (1 × 0,03 lot) · CCI ±300 (4 × 0,01 lot, TP1 à TP4)\n"
+            "• /strategies : trades en cours et résultats, avec Range Balke\n"
+            "• Rien ne change pour tes anciennes stratégies, Range Balke et le compte FTMO\n"
         )
         print(official_figures() or "Chiffres officiels : non disponibles")
     state["version"] = BOT_VERSION
@@ -3811,6 +4067,10 @@ def run_once(cfg, state):
         if state.get("balke", {}).get("alerte") != day:  # au plus une alerte par demi-journée
             state.setdefault("balke", {"pos": None, "trades": []})["alerte"] = day
             send(f"⚠️ Range Balke (démo) : {str(e)[:200]}. Je réessaie au prochain passage ; vérifie ton compte démo.")
+    try:
+        run_meca(cfg, state, data["5m"][0] if "5m" in data else None, h1)
+    except Exception as e:  # noqa: BLE001
+        print(f"Stratégies démo : erreur ({e})")
     if cfg.get("carnet_enabled", True) and cadre is not None:
         try:
             run_carnet(cfg, state, cadre)
@@ -3995,6 +4255,7 @@ HELP = ("🤖 *Commandes du bot XAUUSD*\n"
         "/plan : refait l'analyse du soir maintenant\n"
         "/bilan : bilan de la semaine en cours\n"        "/r : tes R de la semaine (trades que tu as pris : 1 ou 3 positions)\n"
         "/demo : compte démo PU Prime (solde, positions, réglages)\n"
+        "/strategies : Balke, Cassure Asie, NR7 et CCI sur la démo (trades en cours, résultats)\n"
         "/balke : stratégie Range Balke sur la démo (trade en cours, résultats)\n"
         "/ftmo : compte FTMO (solde, perte du jour, positions)\n"
         "/aide : cette liste\n"
@@ -4079,6 +4340,8 @@ def check_commands(cfg, state, wait=0):
             todo.append("plan")
         elif cmd in ("/demo", "demo", "/démo"):
             todo.append("demo")
+        elif cmd in ("/strategies", "strategies", "/stratégies", "stratégies"):
+            todo.append("strategies")
         elif cmd in ("/balke", "balke"):
             todo.append("balke")
         elif cmd in ("/ftmo", "ftmo"):
@@ -4093,6 +4356,8 @@ def check_commands(cfg, state, wait=0):
             maybe_weekly_report(state, cfg, force=True)
         elif c == "demo":
             send(demo_status(cfg, state))
+        elif c == "strategies":
+            send(meca_status(cfg, state))
         elif c == "balke":
             send(balke_status(cfg, state))
         elif c == "ftmo":
