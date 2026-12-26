@@ -11,4 +11,4 @@ with bot.compte_env('live'):
         for c in(('C3','T1') if mk=='or' else('RP','R4','ST')):
             for d in((26,35) if mk=='or' else(100,250,900)): print('  ',c,'SL à',d,'→',bot.taille(cfg,st,'live',c,d,mk,x,info,0.,4 if mk=='or' else 1))
     print('POSITIONS',len(bot._positions()))
-print('== fin')
+print('== fin', 'v4.1.1')
