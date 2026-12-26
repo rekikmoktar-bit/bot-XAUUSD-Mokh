@@ -2348,9 +2348,9 @@
   "5m|ob|2026-12-24T09:45:00+00:00": "VOTE",
   "5m|ob|2026-12-24T17:30:00+00:00": "VOTE"
  },
- "version": "3.13-resultats",
+ "version": "3.14-ratio",
  "warned": [],
- "tg_offset": 541853555,
+ "tg_offset": 541853556,
  "carnet": {
   "open": null,
   "checked": "2026-12-16T11:35:00+00:00",
