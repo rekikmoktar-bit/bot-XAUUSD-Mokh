@@ -574,16 +574,20 @@ PRIS_TXT = {0: "no trade", 1: "1 position", 3: "3 positions"}
 
 
 def pris_keyboard(tid, choice=None, exec_btn=True):
-    """Boutons sous un trade ; le choix déjà fait est coché ✅ (tu peux encore changer d'avis).
-    Une ligne par compte relié (🏆 FTMO, 💼 Compte live, ⚡ Démo) : exécution immédiate, cochée une fois faite."""
+    """Boutons sous CHAQUE trade. Ligne 1 : ta réponse (No trade, 1 ou 3 positions), le choix déjà fait est coché ✅.
+    Ligne 2 : ⚡ Démo trade, 🏆 FTMO trade, 💼 Live trade = exécution immédiate sur ce compte, cochée une fois faite."""
     rows = [[{"text": ("✅ " if n == choice else "") + PRIS_LABEL[n], "callback_data": f"p|{n}|{tid}"} for n in PRIS_LABEL]]
     cfg = DEMO["cfg"]
     if exec_btn and cfg:
-        for c, m in COMPTES.items():
-            if compte_on(cfg, c) and cconf(cfg, c)["bouton"]:
-                rows.append([{"text": f"✅ Exécuté : {m['nom']}" if fait(c, tid) else f"{m['icone']} {'Compte live' if c == 'live' else 'Exécuter sur ' + m['nom']}",
-                              "callback_data": f"{m['bouton']}|{tid}"}])
-    return {"inline_keyboard": rows}
+        rows.append([{"text": ("✅ " if fait(c, tid) else "") + texte, "callback_data": f"{COMPTES[c]['bouton']}|{tid}"}
+                     for c, texte in (("demo", "⚡ Démo trade"), ("ftmo", "🏆 FTMO trade"), ("live", "💼 Live trade"))
+                     if cconf(cfg, c)["bouton"] and (c == "live" or compte_on(cfg, c))])  # live : montré même avant d'être relié (il explique quoi faire)
+    return {"inline_keyboard": [x for x in rows if x]}
+
+
+def encore_jouable(state, tid):
+    """Vrai si le trade est encore en cours : ses boutons d'exécution restent affichés."""
+    return tid.startswith("TEST") or tid in state.get("suivis", {}) or any(v.get("tid") == tid for v in moteur_state(state)["virt"].values())
 
 
 def r_positions(t, kind, n, cfg):
@@ -630,10 +634,9 @@ def record_pris(state, cfg, tid, n, msg):
     chat = msg.get("chat", {}).get("id")
     if msg.get("message_id") and old != n:
         tg_call("editMessageReplyMarkup", {"chat_id": chat, "message_id": msg["message_id"],
-                                            "reply_markup": json.dumps(pris_keyboard(tid, n, tid in state.get("suivis", {}) or tid.startswith("TEST")))})
-    done = [j for j in state.get("journal", []) if j.get("tid") == tid]
-    name = tid.split("|")
-    ref = f"{name[0]} · {METHOD_LABEL.get(name[1], 'Confluence Pro') if len(name) == 3 else 'Confluence Pro'} du {hhmm(pd.Timestamp(name[-1]))}"
+                                            "reply_markup": json.dumps(pris_keyboard(tid, n, encore_jouable(state, tid)))})
+    done = [j for j in state.get("journal", []) + state.get("journal_meca", []) if j.get("tid") == tid]
+    ref = ref_trade(tid)
     if done and old != n:
         r = done[-1].get(f"r{n}", 0.0) if n else 0.0
         print(f"Trade {ref} (déjà terminé) : {PRIS_LABEL[n]} → {rtxt(r)}")  # pas de message : le ✅ suffit
@@ -656,7 +659,7 @@ COMPTES = {
     "demo": dict(nom="Démo", titre="⚡ *Démo*", tag="XB", bouton="x", icone="⚡", env=("BROKERSOCKET_ACCOUNT_ID", "")),
 }
 COMPTE_COMMUN = {
-    "actif": False, "auto": True, "auto_votes": 5, "auto_niveaux": [], "bouton": True, "unite": "pct", "risques": {},
+    "actif": False, "auto": True, "auto_votes": 5, "auto_niveaux": [], "bouton": True, "unite": "pct", "risques": {}, "risque_bouton": 0, "risque_bouton_max": 0,
     "positions": 4, "tp4_r": 4.0,       # or 5/5 : de 1 à 4 positions (TP1 à TP4), autant que le risque le permet
     "ecart_max_r": 0.5,                 # refus si le prix est déjà parti de plus de 0,5R vers le TP1
     "age_max_minutes": 240,             # bouton refusé si le trade a plus de 4 h
@@ -933,10 +936,13 @@ def refus_limites(cfg, state, c, info, perte):
     return ""
 
 
-def taille(cfg, state, c, code, dist, marche, spec, info, spread=0.0, n_max=1):
+def taille(cfg, state, c, code, dist, marche, spec, info, spread=0.0, n_max=1, bouton=False):
     """(nombre de positions, lot de chacune, perte totale au SL). 0 position si même le plus petit lot dépasse le risque."""
     d = cconf(cfg, c)
     r = float(d["risques"].get(code) or 0)
+    a_la_main = bouton and r <= 0  # stratégie hors réglage, choisie avec le bouton : petit risque, ou le plus petit lot s'il reste acceptable
+    if a_la_main:
+        r = float(d["risque_bouton"])
     if r <= 0 or dist <= 0:
         return 0, 0.0, 0.0
     if d["unite"] == "pct":
@@ -949,6 +955,8 @@ def taille(cfg, state, c, code, dist, marche, spec, info, spread=0.0, n_max=1):
     maxi = min(float(spec.get("volume_max") or 1e9), float(d["lots_max"][marche]))
     un = (dist + max(spread, FRAIS[marche])) * valeur_point(spec, info)  # perte de 1 lot
     n = min(n_max, int(r / (un * mini) + 1e-9))
+    if n < 1 and a_la_main and un * mini <= float(d["risque_bouton_max"]) * (info["solde"] / 100 if d["unite"] == "pct" else 1):
+        return 1, mini, un * mini
     if n < 1:
         return 0, 0.0, un * mini
     lot = round(min(np.floor(r / n / un / pas + 1e-9) * pas, maxi), 4)
@@ -1065,11 +1073,20 @@ def code_or(tf, method):
 
 def ref_trade(tid):
     n = tid.split("|")
+    if len(n) == 3 and n[1] in MARCHE:
+        return f"{'Or' if MARCHE[n[1]] == 'or' else 'Nasdaq'} · {NOMS_STRAT[n[1]]} du {hhmm(pd.Timestamp(n[-1]))}"
     return f"{n[0]} · {METHOD_LABEL.get(n[1], 'Confluence Pro') if len(n) == 3 else 'Confluence Pro'} du {hhmm(pd.Timestamp(n[-1]))}"
 
 
 def fait(c, tid):
-    return bool(DEMO["state"] and tid in cstate(DEMO["state"], c)["trades"])
+    if not DEMO["state"]:
+        return False
+    m = moteur_state(DEMO["state"])
+    sig = m["sig"].get(tid)
+    if sig:
+        p = m["pos"][c].get(sig["code"])
+        return bool(p and p["sid"] == sig["sid"]) or any(t["compte"] == c and t.get("sid") == sig["sid"] for t in m["trades"][-200:])
+    return tid in cstate(DEMO["state"], c)["trades"]
 
 
 def plan_or(cfg, state, c, t, tf, info, spec, bid, ask):
@@ -1093,9 +1110,11 @@ def executer(cfg, state, c, tid, mode):
     if tid.startswith("TEST"):
         return f"🧪 Bouton {m['icone']} {m['nom']} OK : test, aucun ordre passé.\n\n" + statut(cfg, state, c)
     if not compte_on(cfg, c):
-        return f"⚠️ {m['titre']} : compte non relié."
+        return AIDE_LIVE if c == "live" else f"⚠️ {m['titre']} : compte non relié."
     if not compte_actif(cfg, state, c):
         return "💼 *Compte live éteint* : aucun ordre passé. Appuie sur « 💼 Compte live » puis « Activer »."
+    if tid.split("|")[1] in MARCHE:
+        return executer_meca(cfg, state, c, tid)
     ref, trades = ref_trade(tid), s["trades"]
     if tid in trades:
         return f"ℹ️ {m['titre']} · {ref} : déjà exécuté."
@@ -1383,7 +1402,7 @@ REGLE_STRAT = {
 
 def moteur_state(state):
     m = state.setdefault("moteur", {})
-    for k, v in (("vu", {}), ("virt", {}), ("jour", {}), ("cle", {}), ("attente", []), ("trades", []), ("pos", {})):
+    for k, v in (("vu", {}), ("virt", {}), ("jour", {}), ("cle", {}), ("attente", []), ("trades", []), ("pos", {}), ("sig", {})):
         m.setdefault(k, v)
     for c in COMPTES:
         m["pos"].setdefault(c, {})
@@ -1478,7 +1497,8 @@ def ouvrir(cfg, state, c, sig):
         bid, ask = cotation(sym)
         if abs(bid / sig["prix"] - 1) > 0.01:
             raise DemoError(f"prix {sym} trop différent du signal ({bid:.0f} contre {sig['prix']:.0f})")
-        n, lot, perte = taille(cfg, state, c, code, sig["dist"], marche, spec, info, ask - bid, int(cconf(cfg, c)["positions"]) if code == "NC" else 1)
+        n, lot, perte = taille(cfg, state, c, code, sig["dist"], marche, spec, info, ask - bid, int(cconf(cfg, c)["positions"]) if code == "NC" else 1,
+                               bool(sig.get("bouton")))
         plan = sig.setdefault("plan", {}).get(c)  # après un ordre incertain : même nombre et même lot, donc même clé et même ordre
         if plan:
             n, lot = plan
@@ -1525,6 +1545,47 @@ def ouvrir(cfg, state, c, sig):
             f" · SL {pxr(sl)} · perte au SL : {argent(risque * total * vp, info)}")
 
 
+def executer_meca(cfg, state, c, tid):
+    """Bouton Démo / FTMO / Live trade sous un signal mécanique : même SL que la stratégie, risque recalculé au prix du moment."""
+    m, now, titre = moteur_state(state), pd.Timestamp.now(tz="UTC"), COMPTES[c]["titre"]
+    ref, sig = ref_trade(tid), m["sig"].get(tid)
+    if fait(c, tid):
+        return f"ℹ️ {titre} · {ref} : déjà exécuté."
+    v = m["virt"].get(sig["code"]) if sig else None
+    if not v or v.get("tid") != tid:
+        return f"🚫 {titre} · {ref} : trade terminé, rien n'est exécuté."
+    if not spot_open_mask(pd.DatetimeIndex([now]))[0]:
+        return f"🚫 {titre} · {ref} : marché fermé."
+    code, sg, d = sig["code"], sig["dir"], cconf(cfg, c)
+    if now - pd.Timestamp(tid.split("|")[-1]) > pd.Timedelta(minutes=d["age_max_minutes"]):
+        return f"🚫 {titre} · {ref} : signal trop vieux."
+    if any(a[0] == c and a[2]["sid"] == sig["sid"] for a in m["attente"]):
+        return f"⏳ {titre} · {ref} : un ordre est déjà en attente de confirmation."
+    prix, err = None, ""
+    for src in [k for k in ("demo", "ftmo", "live") if compte_on(cfg, k)]:  # prix du même courtier que le signal, si possible
+        try:
+            with compte_env(src):
+                bid, ask = cotation(fiche(state, src, MARCHE[code])[0])
+            prix = ask if sg == 1 else bid
+            break
+        except DemoError as e:
+            err = str(e)
+    if prix is None:
+        return f"⚠️ {titre} · {ref} : prix illisible ({err[:120]}). Rien n'est exécuté."
+    dist = (prix - v["sl"]) * sg
+    if dist < 0.5 * v["r"] or dist <= strategies.RISQUE_MIN[MARCHE[code]]:  # SL tout près : le lot deviendrait énorme et le moindre écart coûterait cher
+        return f"🚫 {titre} · {ref} : le prix ({px(prix)}) est trop près du SL. Rien n'est exécuté."
+    if (prix - v["e"]) * sg > d["ecart_max_r"] * v["r"] or v.get("n"):
+        return f"🚫 {titre} · {ref} : le prix ({px(prix)}) est déjà parti, trop tard. Rien n'est exécuté."
+    s = dict(code=code, dir=sg, dist=float(dist), tp=float((v["tp"] - prix) * sg) if v.get("tp") else None, prix=float(prix), jour=sig["jour"],
+             t=now.isoformat(), sid=sig["sid"], tid=tid, bouton=True)
+    try:
+        return f"{'🟢 BUY' if sg == 1 else '🔴 SELL'} {ref} · depuis le bouton\n" + ouvrir(cfg, state, c, s)
+    except DemoError as e:
+        m["attente"].append([c, now.isoformat(), json.loads(json.dumps(s))])
+        return f"{titre} · {ref} : ⚠️ {str(e)[:150]} · je réessaie au prochain passage"
+
+
 def resultat_reel(ids, depuis):
     """(gain net, dernier prix de sortie) d'après l'historique du broker, ou None s'il n'est pas encore lisible."""
     try:
@@ -1550,7 +1611,7 @@ def terminer(state, c, code, prix, why):
     if any(i in (cstate(state, c).get("proteges") or []) for i in ids):
         why = "protection du compte"
     r = net / max(pos["risque"] * pos["lot"] * pos["vp"], 1e-9)
-    m["trades"] = (m["trades"] + [dict(compte=c, code=code, id=ids[0], ids=ids, dir=pos["dir"], entree=pos["entree"], sl=pos.get("sl0", pos["sl"]), risque=pos["risque"], lot=pos["lot"],
+    m["trades"] = (m["trades"] + [dict(compte=c, code=code, sid=pos["sid"], id=ids[0], ids=ids, dir=pos["dir"], entree=pos["entree"], sl=pos.get("sl0", pos["sl"]), risque=pos["risque"], lot=pos["lot"],
                                        contrat=pos["vp"], sortie=sortie, net=round(net, 2), r=round(r, 3), raison=why, t=pos["t"], note=pos.get("note"),
                                        fin=pd.Timestamp.now(tz="UTC").isoformat())])[-900:]
     info = dict(devise="USC" if pos.get("cent") else "USD")
@@ -1603,21 +1664,22 @@ def gerer(state, c, code, pos, lignes, fin, srv, src_bid):
 
 
 def virtuel(m, code, B, lignes, fin, srv, prix):
-    """Trade « théorique » de la stratégie, comme au test : tant qu'il est ouvert, elle ne donne pas de nouveau signal."""
+    """Trade « théorique » de la stratégie, comme au test : tant qu'il est ouvert, elle ne donne pas de nouveau signal.
+    À la fin, retourne (résultat en R avec 1 position, avec 3 positions, fiche du trade) ; sinon None."""
     v = m["virt"].get(code)
     if not v:
-        return
+        return None
     sg, vu = v["dir"], pd.Timestamp(v["vu"])
     b = B["M1"] if B["M1"].index[0] <= vu + pd.Timedelta(minutes=2) else B["M5"]
     b = b[b.index > vu]
-    fini = bool(fin)
+    fini, fin_a = bool(fin), prix
     for r in b.itertuples():
         bas, haut = (r.Low, r.High) if sg == 1 else (r.High, r.Low)
         if (bas - v["sl"]) * sg <= 0:
-            fini = True
+            fini, fin_a = True, v["sl"]
             break
         if v.get("tp") and (haut - v["tp"]) * sg >= 0:
-            fini = True
+            fini, fin_a = True, v["tp"]
             break
         if code == "NC":
             while v["n"] < 4 and (haut - (v["e"] + sg * (v["n"] + 1) * v["r"])) * sg >= 0:
@@ -1637,8 +1699,23 @@ def virtuel(m, code, B, lignes, fin, srv, prix):
             v["sl"] = r.tr
     if (prix - v["sl"]) * sg <= 0:
         fini = True
-    if fini:
-        del m["virt"][code]
+    if not fini:
+        return None
+    del m["virt"][code]
+    x = (fin_a - v["e"]) * sg / v["r"]
+    par = [k + 1 if k < v["n"] else x for k in range(3)] if code == "NC" else [x] * 3
+    return par[0], sum(par), v
+
+
+def mon_resultat(state, code, fini, now):
+    """Trade mécanique terminé : gardé pour tes R (/r), et ton résultat envoyé si tu avais répondu 1 ou 3 positions."""
+    if not fini or not fini[2].get("tid"):
+        return
+    r1, r3, v = fini
+    state["journal_meca"] = (state.get("journal_meca", []) + [dict(t=now.isoformat(), week=week_id(now), tid=v["tid"], method=code, r1=round(r1, 4), r3=round(r3, 4))])[-1500:]
+    n = state.get("pris", {}).get(v["tid"])
+    if n in (1, 3):
+        send(f"👤 {ref_trade(v['tid'])} terminé\n*Ton résultat ({PRIS_TXT[n]}) : {rtxt(r1 if n == 1 else r3)}*")
 
 
 def moteur_marche(cfg, state, marche, codes, comptes, now):
@@ -1680,7 +1757,7 @@ def moteur_marche(cfg, state, marche, codes, comptes, now):
                         m["vu"][code] = str(lignes.index[-1])
                 fin_de = lambda j: "sortie prévue le soir" if q["fin"] and (minute >= q["fin"] or jour != j) else ""
                 if m["virt"].get(code):
-                    virtuel(m, code, B, lignes, fin_de(m["virt"][code]["jour"]), srv, bid if m["virt"][code]["dir"] == 1 else ask)
+                    mon_resultat(state, code, virtuel(m, code, B, lignes, fin_de(m["virt"][code]["jour"]), srv, bid if m["virt"][code]["dir"] == 1 else ask), now)
         except Exception as e:  # noqa: BLE001
             pannes.append(f"{NOMS_STRAT[code]} : {e}")
             continue
@@ -1718,7 +1795,12 @@ def moteur_marche(cfg, state, marche, codes, comptes, now):
         m["jour"][code][cote] += 1
         m["cle"][f"{code}{cote}"] = cle
         m["virt"][code] = dict(dir=sg, e=prix, sl=sl, r=dist, tp=prix + sg * tp if tp else None, jour=jour, ts=str(quand), vu=str(srv.floor("1min")), n=0)
-        signaux.append(dict(code=code, dir=sg, dist=float(dist), tp=tp, prix=float(prix), jour=jour, t=now.isoformat(), sid=f"{code}|{quand:%y%m%d%H%M}|{quand}"))
+        sid = f"{code}|{quand:%y%m%d%H%M}|{quand}"
+        tid = f"{tf.lower()}|{code}|{utc_de_serveur(pd.DataFrame(index=[quand])).index[0].isoformat()}"
+        m["virt"][code]["tid"] = tid
+        m["sig"][tid] = dict(code=code, dir=sg, sid=sid, jour=jour)
+        m["sig"] = dict(list(m["sig"].items())[-200:])
+        signaux.append(dict(tid=tid, code=code, dir=sg, dist=float(dist), tp=tp, prix=float(prix), jour=jour, t=now.isoformat(), sid=sid))
     # ordres : FTMO d'abord, puis live, puis démo
     faits = []
     for s in signaux:
@@ -1778,7 +1860,10 @@ def annoncer(cfg, state, marche, B, src, faits, sorties, now):
         if not lignes:
             continue
         if not important(cfg, state, s["code"]):
-            petits.append(f"{'🟢' if s['dir'] == 1 else '🔴'} {'Or' if marche == 'or' else 'Nasdaq'} · {NOMS_STRAT[s['code']]} : " + lignes[0][1].split("\n   ✅ ")[-1].split(" : ⚠️ ")[-1])
+            if cconf(cfg, "demo").get("messages", True):  # démo seulement : message court, sans sonnerie
+                send(f"{'🟢 *BUY' if s['dir'] == 1 else '🔴 *SELL'} {TITRE_MARCHE[marche]}* · {NOMS_STRAT[s['code']]}\n"
+                     + (f"Entrée : {pxr(s['entree'])} · ✋ SL : {pxr(s['sl'])}\n" if s.get("entree") else "") + "\n".join(x for _, x in lignes),
+                     buttons=pris_keyboard(s["tid"]), silencieux=True)
             continue
         votes = verdict = err = None
         if marche == "nas" and s.get("entree"):
@@ -1795,7 +1880,7 @@ def annoncer(cfg, state, marche, B, src, faits, sorties, now):
                 p = moteur_state(state)["pos"][c].get(s["code"])
                 if p and p["sid"] == s["sid"]:
                     p["note"] = verdict["note"]
-        send(message_signal(s, marche, lignes, votes, verdict, err))
+        send(message_signal(s, marche, lignes, votes, verdict, err), buttons=pris_keyboard(s["tid"]))
     if petits and cconf(cfg, "demo").get("messages", True):
         send("⚡ *Démo*\n" + "\n".join(petits), silencieux=True)
 
@@ -3579,7 +3664,7 @@ def weekly_report(state, cfg, week):
 def my_r_report(state, cfg, week, head=True):
     """Tes R réels : seulement les trades où tu as répondu 1 position ou 3 positions (No trade = 0R, compté à part)."""
     pris = state.get("pris", {})
-    js = [j for j in state.get("journal", []) if j["week"] == week and j.get("tid") in pris]
+    js = [j for j in state.get("journal", []) + state.get("journal_meca", []) if j["week"] == week and j.get("tid") in pris]
     risk_usd = cfg["account_size"] * cfg["risk_percent"] / 100
     lines = [f"👤 *Tes R — semaine {week}*" if head else "\n━━━━━━━━━━\n👤 *Tes trades réellement pris*"]
     taken = [(j, pris[j["tid"]]) for j in js if pris[j["tid"]] in (1, 3)]
@@ -3640,6 +3725,7 @@ def save_state(state):
     state["notes"] = {k: v for k, v in state.get("notes", {}).items() if k in state["decisions"]}
     state["calage_trades"] = {k: v for k, v in state.get("calage_trades", {}).items() if k in state["decisions"]}
     state["pris"] = {k: v for k, v in state.get("pris", {}).items() if k.split("|")[-1] >= cutoff}
+    state["journal_meca"] = [j for j in state.get("journal_meca", []) if j["t"] >= cutoff]
     with open(STATE_FILE, "w") as f:
         json.dump(state, f, indent=1)
 
@@ -4079,7 +4165,7 @@ def _trade_from_json(t):
     return t
 
 
-BOT_VERSION = "4.0-trois-comptes"
+BOT_VERSION = "4.1-boutons"
 
 
 def load_cadre(cfg):
@@ -4110,13 +4196,11 @@ def alerte(state, cle, texte):
 CLAVIER = {"keyboard": [[{"text": "💼 Compte live"}, {"text": "🏆 FTMO"}], [{"text": "⚡ Démo"}, {"text": "🧩 Stratégies"}, {"text": "📊 Bilan"}]],
            "resize_keyboard": True, "is_persistent": True}
 NOUVEAU = "\n".join([
-    "🆕 *Bot mis à jour (v4) : 3 comptes, nouvelles stratégies*", "",
-    "🏆 *FTMO* : risque réduit, stop de la semaine à 300 $, arrêt automatique à 11 000 $.",
-    "⚡ *Démo* : les 22 stratégies, sans stop de perte (compte joker).",
-    "💼 *Compte live* : bouton prêt, mais éteint. Aucun ordre avant que tu l'actives toi-même.", "",
-    "➖ Retirées : Order block, ICT, Confluence 15m, Carnet d'ordre, News trade, Volatilité (Williams), Ouverture 30 min.",
-    "➕ Or 5/5 : Confluence passe en 30m, Tendance reste en 1h. Exécution automatique sur tous les comptes actifs.", "",
-    "👇 Des boutons sont maintenant en bas de l'écran."])
+    "🆕 *Bot mis à jour (v4.1) : boutons sous tous les trades*", "",
+    "❌ No trade · 1️⃣ 1 position · 3️⃣ 3 positions : ta réponse, pour compter tes R.",
+    "⚡ Démo trade · 🏆 FTMO trade · 💼 Live trade : exécution immédiate sur ce compte.", "",
+    "Ils sont maintenant aussi sous les trades Nasdaq et les stratégies de la démo.",
+    "Un trade déjà pris automatiquement est coché ✅."])
 
 
 def run_once(cfg, state):
@@ -4348,7 +4432,8 @@ def run_test(cfg, state=None):
     if t is not None:
         if png:
             send_photo(png, "🧪 TEST : graphique envoyé à Claude (faux signal)")
-        send("🧪 *FAUX signal de test sur les prix actuels : ne pas trader*\n\n" + format_signal(t, tf, cfg, verdict))
+        send("🧪 *FAUX signal de test sur les prix actuels : ne pas trader*\n\n" + format_signal(t, tf, cfg, verdict),
+             buttons=pris_keyboard("TEST|or"))
 
 
 # ───────────────────────────── commandes Telegram (/test, /aide) ─────────────────────────────
@@ -4416,7 +4501,7 @@ def check_commands(cfg, state, wait=0):
                     send(executer(cfg, state, c, tid, "bouton"))
                 if cm.get("message_id"):
                     tg_call("editMessageReplyMarkup", {"chat_id": chat, "message_id": cm["message_id"], "reply_markup": json.dumps(
-                        pris_keyboard(tid, state.get("pris", {}).get(tid), tid in state.get("suivis", {}) or tid.startswith("TEST")))})
+                        pris_keyboard(tid, state.get("pris", {}).get(tid), encore_jouable(state, tid)))})
                 save_state(state)
             elif str(cm.get("chat", {}).get("id")) == chat and parts[0] == "l" and len(parts) == 2:  # 💼 activer / éteindre le compte live
                 if not cfg.get("worker_url"):

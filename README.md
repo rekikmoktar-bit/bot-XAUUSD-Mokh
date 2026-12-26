@@ -40,6 +40,12 @@ Le bot tourne sur GitHub Actions toutes les 5 minutes. Il lit les prix, calcule 
 | RE | Repli sur EMA 20 | R4 / IB | NR7 4h / Inside bar 4h |
 | NC | Confluence 1h (Nasdaq) | | |
 
+## Boutons sous chaque trade
+
+- **❌ No trade / 1️⃣ 1 position / 3️⃣ 3 positions** : ta réponse, pour compter tes R (/r).
+- **⚡ Démo trade / 🏆 FTMO trade / 💼 Live trade** : exécution immédiate sur ce compte, avec le SL de la stratégie et le lot recalculé. Les limites de perte restent actives. Refus si le prix est déjà parti de 0,5R, trop près du SL, ou si le signal a plus de 4 h.
+- Pour une stratégie que le compte ne joue pas d'habitude, le risque est `risque_bouton` (10 $ sur FTMO), ou le plus petit lot s'il ne dépasse pas `risque_bouton_max` (50 $ sur FTMO).
+
 ## Secrets GitHub (Settings → Secrets and variables → Actions)
 
 `TELEGRAM_TOKEN`, `TELEGRAM_CHAT_ID`, `ANTHROPIC_API_KEY`, `BROKERSOCKET_API_KEY`, `BROKERSOCKET_ACCOUNT_ID` (démo), `FTMO_ACCOUNT_ID`, `LIVE_ACCOUNT_ID`.
