@@ -783,7 +783,8 @@ def lire_compte(c):
         raise DemoError(f"ce compte n'est pas un compte FTMO ({serveur or '?'}) : AUCUN ordre passé")
     if c == "live" and (ftmo or genre != "real"):
         raise DemoError(f"ce compte n'est pas un compte réel personnel ({genre or 'type inconnu'}, serveur {serveur or '?'}) : AUCUN ordre passé")
-    return dict(solde=float(a["balance"]), equite=float(a["equity"]), devise=str(a.get("currency") or "USD"), serveur=serveur,
+    bonus = max(float(a.get("credit") or 0), 0.0)  # bonus du broker : ce n'est pas ton argent, il ne compte ni dans le lot ni dans les limites
+    return dict(solde=float(a["balance"]), equite=float(a["equity"]) - bonus, bonus=bonus, devise=str(a.get("currency") or "USD"), serveur=serveur,
                 broker=str(a.get("company") or ""), genre=genre, levier=a.get("leverage"), libre=a.get("margin_free"),
                 ordres=a.get("trade_allowed", True))
 
@@ -1253,15 +1254,18 @@ def live_message(cfg, state):
             info = lire_compte("live")
             lignes = [f"Serveur : {info['serveur']} · levier 1:{info['levier']}",
                       f"Devise : {info['devise']}" + (" (compte Cent : 100 = 1 $)" if est_cent(info) else " (compte standard)")]
+            if info["bonus"]:
+                lignes.append(f"Bonus du broker : {argent(info['bonus'], info)} (non compté par le bot)")
             for marche, codes in (("or", ("C3", "T1")), ("nas", ("RP", "R4", "ST"))):
                 sym, spec = fiche(state, "live", marche)
                 vp, mini = valeur_point(spec, info), float(spec.get("volume_min") or 0.01)
                 r = [f"{NOMS_STRAT[k]} {argent(cconf(cfg, 'live')['risques'].get(k, 0) / 100 * info['solde'], info)}" for k in codes]
                 lignes.append(f"• {sym.replace('_', ' ')} : 1 lot gagne ou perd {argent(vp, info)} par {'$' if marche == 'or' else 'point'} de mouvement"
                               f"\n   risque par signal : " + " · ".join(r))
-                if marche == "or" and taille(cfg, state, "live", "C3", 26, marche, spec, info)[0] < 1:  # 26 $ : SL habituel de Confluence 30m
-                    lignes.append(f"   ⚠️ Solde trop petit pour l'or : avec un SL de 26 $, le plus petit lot perd {argent(vp * mini * 26, info)}. "
-                                  "Un compte *Cent* règle ce problème.")
+                code, sl_, nom, unite = ("C3", 26, "l'or", "$") if marche == "or" else ("R4", 200, "le Nasdaq", "points")  # SL habituels
+                if taille(cfg, state, "live", code, sl_, marche, spec, info)[0] < 1:
+                    lignes.append(f"   ⚠️ Solde trop petit pour {nom} : avec un SL de {sl_} {unite}, le plus petit lot ({mini:g}) perd {argent(vp * mini * sl_, info)}. "
+                                  "Ces trades seront refusés. Un compte *Cent* règle ce problème.")
     except DemoError as e:
         return f"⚠️ 💼 *Compte live* : {str(e)[:250]}", {"inline_keyboard": [bouton("⏸ Éteindre", "l|off")]} if on else None
     txt = statut(cfg, state, "live") + "\n\n" + "\n".join(lignes)
@@ -4165,7 +4169,7 @@ def _trade_from_json(t):
     return t
 
 
-BOT_VERSION = "4.1-boutons"
+BOT_VERSION = "4.1.1-bonus"
 
 
 def load_cadre(cfg):
@@ -4196,11 +4200,8 @@ def alerte(state, cle, texte):
 CLAVIER = {"keyboard": [[{"text": "💼 Compte live"}, {"text": "🏆 FTMO"}], [{"text": "⚡ Démo"}, {"text": "🧩 Stratégies"}, {"text": "📊 Bilan"}]],
            "resize_keyboard": True, "is_persistent": True}
 NOUVEAU = "\n".join([
-    "🆕 *Bot mis à jour (v4.1) : boutons sous tous les trades*", "",
-    "❌ No trade · 1️⃣ 1 position · 3️⃣ 3 positions : ta réponse, pour compter tes R.",
-    "⚡ Démo trade · 🏆 FTMO trade · 💼 Live trade : exécution immédiate sur ce compte.", "",
-    "Ils sont maintenant aussi sous les trades Nasdaq et les stratégies de la démo.",
-    "Un trade déjà pris automatiquement est coché ✅."])
+    "🆕 *Bot mis à jour (v4.1.1)*",
+    "💼 Compte live : le bonus du broker n'est plus compté dans tes limites de perte, et le bot prévient quand le solde est trop petit pour l'or ou le Nasdaq."])
 
 
 def run_once(cfg, state):
