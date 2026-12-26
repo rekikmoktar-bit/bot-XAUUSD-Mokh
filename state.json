@@ -2967,5 +2967,20 @@
  },
  "live": {
   "trades": {}
- }
+ },
+ "moteur": {
+  "vu": {},
+  "virt": {},
+  "jour": {},
+  "cle": {},
+  "attente": [],
+  "trades": [],
+  "pos": {
+   "ftmo": {},
+   "live": {},
+   "demo": {}
+  },
+  "sig": {}
+ },
+ "journal_meca": []
 }
