@@ -4,7 +4,8 @@
   "15m": "2026-12-25T21:45:00+00:00",
   "15m|ob": "2026-12-25T21:45:00+00:00",
   "15m|ict": "2026-12-25T21:45:00+00:00",
-  "1h|tendance": "2026-12-25T21:00:00+00:00"
+  "1h|tendance": "2026-12-25T21:00:00+00:00",
+  "30m": "2026-12-25T21:30:00+00:00"
  },
  "journal": [
   {
@@ -2348,14 +2349,9 @@
   "5m|ob|2026-12-24T09:45:00+00:00": "VOTE",
   "5m|ob|2026-12-24T17:30:00+00:00": "VOTE"
  },
- "version": "3.14-ratio",
+ "version": "4.1-boutons",
  "warned": [],
- "tg_offset": 541853556,
- "carnet": {
-  "open": null,
-  "checked": "2026-12-16T11:35:00+00:00",
-  "last_signal": "2026-12-25T17:50:00+00:00"
- },
+ "tg_offset": 541853569,
  "calage": [
   [
    1798134660,
@@ -2875,7 +2871,6 @@
   "symbole": "XAUUSD.s"
  },
  "news_chiffres": {},
- "news_fait": "2026-12-23T13:30:00+00:00",
  "ftmo": {
   "trades": {
    "15m|2026-12-24T14:30:00+00:00": {
@@ -2941,7 +2936,13 @@
    "solde": 9967.17
   },
   "echecs": 0,
-  "symbole": "XAUUSD"
+  "symbole": "XAUUSD",
+  "empreinte_ref": "8317ff4a",
+  "semaine": {
+   "date": "2026-12-21",
+   "solde": 9967.17
+  },
+  "sommet": 9967.17
  },
  "balke": {
   "pos": null,
@@ -2949,29 +2950,6 @@
   "jour": "2026-12-25",
   "faits": [],
   "essais": {}
- },
- "meca": {
-  "asie": {
-   "pos": null,
-   "trades": [],
-   "jour": "2026-12-25",
-   "faits": [],
-   "essais": {}
-  },
-  "nr7": {
-   "pos": null,
-   "trades": [],
-   "jour": "2026-12-25",
-   "faits": [],
-   "essais": {}
-  },
-  "cci": {
-   "pos": null,
-   "trades": [],
-   "jour": "2026-12-25",
-   "faits": [],
-   "essais": {}
-  }
  },
  "balke_ftmo": {
   "pos": null,
@@ -2986,5 +2964,23 @@
    "ftmo": {}
   },
   "trades": []
- }
+ },
+ "live": {
+  "trades": {}
+ },
+ "moteur": {
+  "vu": {},
+  "virt": {},
+  "jour": {},
+  "cle": {},
+  "attente": [],
+  "trades": [],
+  "pos": {
+   "ftmo": {},
+   "live": {},
+   "demo": {}
+  },
+  "sig": {}
+ },
+ "journal_meca": []
 }

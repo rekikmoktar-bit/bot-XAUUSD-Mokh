@@ -3,8 +3,7 @@
   "symbol_name": "XAUUSD",
   "data_source": "hyperliquid",
   "timeframes": [
-    "5m",
-    "15m",
+    "30m",
     "1h"
   ],
   "account_size": 2000,
@@ -49,8 +48,6 @@
   "news_block_minutes": 30,
   "news_trades": true,
   "news_after_minutes": 60,
-  "news_min_atr": 1.0,
-  "news_sl_atr": 2.0,
   "orb_trigger": true,
   "orb_minutes": 15,
   "orb_window_minutes": 120,
@@ -82,85 +79,48 @@
   "max_trades_per_day": 20,
   "friday_last_entry_ny": "15:00",
   "friday_close_warning_ny": "16:30",
-  "ict_enabled": true,
-  "ict_require_killzone": true,
-  "ict_killzones_ny": [
-    [
-      "02:00",
-      "05:00",
-      "Londres"
-    ],
-    [
-      "07:00",
-      "11:00",
-      "New York"
-    ]
-  ],
-  "ict_min_score": 3,
-  "ict_swing": 3,
-  "ict_mss_bars": 20,
-  "ict_max_age": 30,
-  "ict_confirm_bars": 3,
-  "ict_disp_atr": 2.0,
   "tilt_losses": 2,
   "tilt_extra_note": 1,
   "ai_send_chart": false,
   "ai_max_tokens": 600,
-  "demo": {
-    "actif": true,
-    "execution_auto": true,
-    "auto_niveaux": ["PRENDRE"],
-    "auto_votes": 5,
-    "bouton_execution": true,
-    "positions": 4,
-    "tp4_r": 4.0,
-    "perte_max_usd_par_palier": 100.0,
-    "lot_par_palier": 0.01,
-    "palier_usd": 2000,
-    "max_lots_par_position": 10.0,
-    "symbole": "XAUUSD",
-    "ecart_max_r": 0.5,
-    "age_max_minutes": 240,
-    "suivre_sl_du_bot": true,
-    "fermer_a_la_fin_du_bot": true,
-    "ecoute_secondes": 180
-  },
-  "balke": {
-    "actif": true,
-    "lot": 0.02,
-    "sl_pct": 1.0,
-    "entree_des_paris": "08:00",
-    "ftmo": true,
-    "lot_ftmo": 0.02
-  },
-  "nasdaq": {
-    "actif": true,
-    "ftmo": true,
-    "note_claude": true,
-    "palier_usd": 2000,
-    "palier_ftmo_usd": 10000,
-    "lot_par_palier": {
-      "repli": 0.10,
-      "volatilite": 0.05,
-      "ouverture": 0.05
+  "ecoute_secondes": 180,
+  "comptes": {
+    "demo": {
+      "actif": true,
+      "unite": "pct",
+      "risque_bouton": 1,
+      "risque_bouton_max": 5,
+      "auto_niveaux": [
+        "PRENDRE"
+      ],
+      "messages": true,
+      "risques": {"C3": 5, "T1": 5, "BK": 2, "DO": 2.5, "HB": 2.5, "EM": 2, "M2": 2, "RE": 3, "S4": 3, "NC": 2, "RP": 3, "O5": 0.5, "OH": 0.5, "RN": 0.5, "ST": 1, "IC": 0.5, "CC": 0.5, "MM": 0.5, "DN": 0.5, "ZN": 0.5, "R4": 1.5, "IB": 0.5}
+    },
+    "ftmo": {
+      "actif": true,
+      "unite": "usd",
+      "risque_bouton": 10,
+      "risque_bouton_max": 50,
+      "risques": {"C3": 75, "T1": 75, "RP": 75, "R4": 25, "ST": 10},
+      "solde_initial": 10000,
+      "objectif": 11000,
+      "stop_jour": 200,
+      "fermeture_jour": 280,
+      "limite_jour": 300,
+      "stop_semaine": 300,
+      "limite_totale": 900
+    },
+    "live": {
+      "actif": true,
+      "unite": "pct",
+      "risque_bouton": 0.6,
+      "risque_bouton_max": 3,
+      "risques": {"C3": 3, "T1": 3, "RP": 1.8, "R4": 0.9, "ST": 0.6},
+      "stop_jour": 3,
+      "fermeture_jour": 4,
+      "stop_semaine": 6,
+      "frein": 10,
+      "arret_total": 40
     }
-  },
-  "ftmo": {
-    "actif": true,
-    "execution_auto": true,
-    "auto_niveaux": [
-      "PRENDRE"
-    ],
-    "auto_votes": 5,
-    "bouton_execution": true,
-    "positions": 4,
-    "lot": 0.01,
-    "palier_usd": 10000,
-    "solde_initial": 10000,
-    "perte_max_signal_usd": 100,
-    "stop_jour_usd": 200,
-    "limite_jour_usd": 300,
-    "fermeture_jour_usd": 280,
-    "limite_totale_usd": 900
   }
 }
