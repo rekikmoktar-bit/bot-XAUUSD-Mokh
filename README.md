@@ -57,7 +57,8 @@ La note de Claude ne peut pas être testée sur le passé : c'est elle qui doit 
 - **/test** : vérifie toutes les fonctionnalités (Telegram, prix 5m et 15m, indicateur, Time Machine, contrôle du risque, calendrier, titres de presse, Claude) et répond 🟢, 🟡 ou 🔴 avec le détail. Il envoie aussi un **FAUX signal** sur les prix actuels, analysé par Claude, clairement marqué TEST : ne le trade pas.
 - **/matin** : récapitulatif du jour.
 - **/plan** : refait l'analyse du soir maintenant.
-- **/bilan** : bilan de la semaine en cours.
+- **/bilan** : bilan de la semaine en cours, puis résultats réels de la semaine et du mois (FTMO et démo).
+- **/ftmo, /demo, /balke, /nasdaq** : affichent aussi le résultat de la semaine (depuis lundi 0h) et du mois (depuis le 1er), lu chez le broker, frais compris, trades terminés seulement.
 - **/r** : tes R réels de la semaine, d'après tes réponses aux boutons.
 
 ### 👤 Trades pris : No trade / 1 position / 3 positions
