@@ -87,6 +87,7 @@
   "comptes": {
     "demo": {
       "actif": true,
+      "meca_votes": 0,
       "unite": "pct",
       "risque_bouton": 1,
       "risque_bouton_max": 5,
@@ -98,6 +99,7 @@
     },
     "ftmo": {
       "actif": true,
+      "meca_votes": 5,
       "unite": "usd",
       "risque_bouton": 10,
       "risque_bouton_max": 50,
@@ -112,6 +114,7 @@
     },
     "live": {
       "actif": true,
+      "meca_votes": 5,
       "unite": "pct",
       "risque_bouton": 0.6,
       "risque_bouton_max": 3,
