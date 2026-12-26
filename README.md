@@ -186,3 +186,12 @@ Pour revenir en arrière : même workflow avec `desactiver`.
 
 ## Lot par compte dans les annonces
 Chaque annonce affiche, pour la démo et pour FTMO : le solde, le nombre de positions et le lot que le bouton passerait, la perte au SL, et la raison si le bouton refusait le trade. Le calcul est refait au moment du clic.
+
+## Nasdaq (US100, démo et FTMO)
+Trois stratégies mécaniques, réglées dans le bloc `nasdaq` de `config.json` :
+- **repli** : achat à 8h (Paris) après une clôture dans les 20 % les plus bas de la veille ; sortie à 8h après une clôture dans la moitié haute ; SL 1,5 ATR.
+- **volatilite** : écart d'un demi-range de la veille avec l'ouverture du jour ; SL à l'ouverture du jour ; sortie vers 22h.
+- **ouverture** : cassure du range 9h30-10h00 de New York ; SL de l'autre côté ; sortie vers 21h40.
+
+Lot : `lot_par_palier` par tranche de `palier_usd` (démo) ou `palier_ftmo_usd` (FTMO). Le vote /5 et la note de Claude /10 sont informatifs.
+Sur FTMO, les limites du bloc `ftmo` comptent l'or et le Nasdaq ensemble. `"ftmo": false` ou `"actif": false` arrête les nouveaux trades (les positions ouvertes restent suivies). Commande : /nasdaq.
