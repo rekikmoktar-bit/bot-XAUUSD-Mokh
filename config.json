@@ -88,6 +88,8 @@
     "demo": {
       "actif": true,
       "unite": "pct",
+      "risque_bouton": 1,
+      "risque_bouton_max": 5,
       "auto_niveaux": [
         "PRENDRE"
       ],
@@ -97,6 +99,8 @@
     "ftmo": {
       "actif": true,
       "unite": "usd",
+      "risque_bouton": 10,
+      "risque_bouton_max": 50,
       "risques": {"C3": 75, "T1": 75, "RP": 75, "R4": 25, "ST": 10},
       "solde_initial": 10000,
       "objectif": 11000,
@@ -109,6 +113,8 @@
     "live": {
       "actif": true,
       "unite": "pct",
+      "risque_bouton": 0.6,
+      "risque_bouton_max": 3,
       "risques": {"C3": 3, "T1": 3, "RP": 1.8, "R4": 0.9, "ST": 0.6},
       "stop_jour": 3,
       "fermeture_jour": 4,
