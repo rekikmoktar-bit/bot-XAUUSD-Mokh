@@ -19,6 +19,7 @@ Le bot tourne sur GitHub Actions toutes les 5 minutes. Il lit les prix, calcule 
 ## Stratégies
 
 - **Or, avec vote /5 et note de Claude** : Confluence Pro 30m et Tendance 1h. Seuls les accords **5/5** partent tout seuls, sur tous les comptes actifs. La note de Claude est une information (sur la démo, un 9-10/10 part aussi).
+- **FTMO et live** : seuls les trades avec un accord **5/5** partent tout seuls (`meca_votes`: 5). Les autres sont envoyés, et tu décides avec les boutons. La démo prend tout (`meca_votes`: 0).
 - **Mécaniques** (`strategies.py`, mêmes règles que le backtest) :
   - or : Range Balke, Dual Thrust, Haut/bas de la veille, Croisement EMA 20/50, Moyenne 200, Repli sur EMA 20, Supertrend 4h ;
   - Nasdaq : Confluence 1h, Achat sur repli, Ouverture New York 5 et 60 min, Range New York, Supertrend 15m, Ichimoku 15m, CCI ±300, Moyenne 200, Dual Thrust, Zone de bruit, NR7 4h, Inside bar 4h.

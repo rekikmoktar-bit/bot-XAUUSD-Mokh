@@ -660,6 +660,7 @@ COMPTES = {
 }
 COMPTE_COMMUN = {
     "actif": False, "auto": True, "auto_votes": 5, "auto_niveaux": [], "bouton": True, "unite": "pct", "risques": {}, "risque_bouton": 0, "risque_bouton_max": 0,
+    "meca_votes": 5,                    # stratégies mécaniques : accord minimum pour partir tout seul ; en dessous, tu décides avec le bouton (0 = toujours automatique)
     "positions": 4, "tp4_r": 4.0,       # or 5/5 : de 1 à 4 positions (TP1 à TP4), autant que le risque le permet
     "ecart_max_r": 0.5,                 # refus si le prix est déjà parti de plus de 0,5R vers le TP1
     "age_max_minutes": 240,             # bouton refusé si le trade a plus de 4 h
@@ -1813,13 +1814,23 @@ def moteur_marche(cfg, state, marche, codes, comptes, now):
     faits = []
     for s in signaux:
         lignes_c = []
+        if marche == "nas" and important(cfg, state, s["code"]):  # accord /5 calculé avant l'ordre : il décide si le trade part tout seul
+            try:
+                with compte_env(src):
+                    s["votes"], s["ctx"] = contexte_nas(B, now, s["dir"])
+            except Exception as e:  # noqa: BLE001
+                print(f"Accord impossible à calculer ({e}) : aucun ordre automatique")
+        accord = sum(map(bool, s.get("votes") or []))
         for c in COMPTES:
             if c in comptes and float(cconf(cfg, c)["risques"].get(s["code"]) or 0) > 0 and cconf(cfg, c)["auto"]:
+                if accord < int(cconf(cfg, c)["meca_votes"]):
+                    lignes_c.append((c, f"{COMPTES[c]['titre']} : 👇 à toi de décider ({f'accord {accord}/5' if s.get('votes') else 'accord non calculé'})"))
+                    continue
                 try:
                     lignes_c.append((c, ouvrir(cfg, state, c, s)))
                 except DemoError as e:
                     lignes_c.append((c, f"{COMPTES[c]['titre']} : ⚠️ {str(e)[:150]} · je réessaie au prochain passage"))
-                    m["attente"].append([c, now.isoformat(), json.loads(json.dumps(s))])
+                    m["attente"].append([c, now.isoformat(), json.loads(json.dumps({k: v for k, v in s.items() if k not in ("ctx", "votes")}))])
         faits.append((s, lignes_c))
     annoncer(cfg, state, marche, B, src, faits, sorties, now)
     return pannes
@@ -1873,11 +1884,10 @@ def annoncer(cfg, state, marche, B, src, faits, sorties, now):
                      + (f"Entrée : {pxr(s['entree'])} · ✋ SL : {pxr(s['sl'])}\n" if s.get("entree") else "") + "\n".join(x for _, x in lignes),
                      buttons=pris_keyboard(s["tid"]), silencieux=True)
             continue
-        votes = verdict = err = None
-        if marche == "nas" and s.get("entree"):
+        votes, ctx, verdict, err = s.get("votes"), s.pop("ctx", ""), None, None
+        s.setdefault("entree", s["prix"]), s.setdefault("sl", s["prix"] - s["dir"] * s["dist"])  # rien d'ouvert : niveaux du signal
+        if votes:
             try:
-                with compte_env(src):
-                    votes, ctx = contexte_nas(B, now, s["dir"])
                 if cfg.get("ai_review", True):
                     verdict, err = note_nas(cfg, state, s, votes, ctx)
             except Exception as e:  # noqa: BLE001
@@ -1906,7 +1916,7 @@ def message_signal(s, marche, lignes, votes, verdict, err):
         out.append(f"⏰ Sortie {SORTIES[s['code']]}")
     out.append(f"📊 Test 5 ans : {stats_txt(s['code'])}")
     if votes:
-        out.append(f"🗳️ Accord *{sum(votes)}/5* (info) · " + " · ".join(("✅" if v else "❌") + lab for v, lab in zip(votes, VOTE_LABELS)))
+        out.append(f"🗳️ Accord *{sum(votes)}/5* · " + " · ".join(("✅" if v else "❌") + lab for v, lab in zip(votes, VOTE_LABELS)))
     if verdict:
         out += [f"🧠 Claude : *{verdict['note']}/10* · {verdict.get('resume', '')}"] + ([f"⚠️ {verdict['vigilance']}"] if verdict.get("vigilance") else [])
     elif err:
@@ -4173,7 +4183,7 @@ def _trade_from_json(t):
     return t
 
 
-BOT_VERSION = "4.1.2-cent"
+BOT_VERSION = "4.2-5sur5"
 
 
 def load_cadre(cfg):
@@ -4204,8 +4214,10 @@ def alerte(state, cle, texte):
 CLAVIER = {"keyboard": [[{"text": "💼 Compte live"}, {"text": "🏆 FTMO"}], [{"text": "⚡ Démo"}, {"text": "🧩 Stratégies"}, {"text": "📊 Bilan"}]],
            "resize_keyboard": True, "is_persistent": True}
 NOUVEAU = "\n".join([
-    "🆕 *Bot mis à jour (v4.1.2)*",
-    "💼 Compte live : l'activation est refusée tant que le broker n'autorise pas le trading sur ce compte."])
+    "🆕 *Bot mis à jour (v4.2) : seuls les 5/5 partent tout seuls*", "",
+    "🏆 FTMO et 💼 Live : le bot prend automatiquement les trades avec un accord 5/5, or et Nasdaq.",
+    "👇 Pour les autres, il t'envoie le trade et tu décides avec les boutons FTMO trade / Live trade.",
+    "⚡ Démo : toujours tout en automatique (compte joker)."])
 
 
 def run_once(cfg, state):
