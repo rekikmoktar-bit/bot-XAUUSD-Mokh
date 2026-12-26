@@ -1,10 +1,13 @@
-import os,sys,json,urllib.parse
-sys.path.insert(0,'.');import bot,calendar
-T=lambda d,h=0:calendar.timegm((2026,12,d,h,0,0,0,0,0))
-for s in('NAS100.s','XAUUSD.s'):
-    q=urllib.parse.quote(s)
-    for tf,rg in(('D1',[(None,None)]),('M5',[(T(4),T(8,12)),(T(8,12),T(11)),(T(11),T(14))])):
-        for a,b in rg:
-            u=f'/symbols/{q}/bars?timeframe={tf}&count={300 if tf=="D1" else 1000}'+(f'&from={a}&to={b}' if a else '')
-            r=bot.bs_call('GET',u) or []
-            for i in range(0,len(r),40): print('@@',s,tf,';'.join(f"{z['time']},{z['open']},{z['high']},{z['low']},{z['close']}" for z in r[i:i+40]))
+import sys,time,collections
+sys.path.insert(0,'.');import bot
+def go(n):
+    now=int(time.time())+7200;r=None
+    for a in(now-86400*31,):
+        try: r=bot.bs_call('GET',f'/history/deals?from={a}&to={now+86400}')
+        except Exception as e: print(n,'erreur',e);return
+    if isinstance(r,dict): print('dict',list(r));r=r.get('deals') or r.get('items') or r.get('data') or []
+    print('==',n,len(r));print('champs',sorted(r[0]) if r else None)
+    print(collections.Counter((str(d.get('type')),str(d.get('entry')),str(d.get('symbol'))) for d in r))
+    for d in r[:4]+r[-6:]: print({k:v for k,v in d.items() if k not in('login','external_id')})
+go('demo')
+with bot.ftmo_account_env(): go('FTMO')
