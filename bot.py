@@ -2183,19 +2183,22 @@ def res_lignes(cfg, compte, info=None, kinds=None):
 
 
 def cible_lignes(cfg, c, info):
-    """Avancement vers la cible du compte (100 % = cible) : ce qui est fait, ce qui reste. Le bonus du broker ne compte pas."""
+    """Avancement du compte : 0 % = capital de départ, 100 % = cible. Négatif si le solde est sous le départ. Le bonus du broker ne compte pas."""
     d = cconf(cfg, c)
-    cible, solde = float(d.get("cible") or d.get("objectif") or 0), info["solde"] / (100 if est_cent(info) else 1)
-    if cible <= 0:
+    cible, depart = float(d.get("cible") or d.get("objectif") or 0), float(d.get("depart") or d.get("solde_initial") or 0)
+    solde = info["solde"] / (100 if est_cent(info) else 1)
+    if cible <= depart:
         return []
-    p = 100 * solde / cible
-    pct = lambda v: f"{v:.1f}".replace(".", ",") + " %"
-    plein = int(min(max(p, 0), 100) // 10)
+    p = 100 * (solde - depart) / (cible - depart)
+    pct = lambda v: f"{v:.1f}".replace(".", ",").replace("-0,0", "0,0") + " %"
     usd_ = {"devise": "EUR" if info["devise"].upper() in ("EUR", "EUC") else "USD"}
+    trajet = f"🎯 {argent(depart, usd_)} → {argent(cible, usd_)}"
     if p >= 100:
-        return [f"🎯 Cible {argent(cible, usd_)} : ✅ *atteinte* ({pct(p)})"]
+        return [f"{trajet} : ✅ *cible atteinte* ({pct(p)})"]
     p = min(p, 99.9)  # jamais « 100 % » avant la cible
-    return [f"🎯 Cible {argent(cible, usd_)} : {'▓' * plein}{'░' * (10 - plein)} *{pct(p)}*", f"   Il reste *{pct(100 - p)}* ({argent(cible - solde, usd_)})"]
+    plein = int(max(p, 0) // 10)
+    return [f"{trajet} : {'▓' * plein}{'░' * (10 - plein)} *{pct(p)}*" + (" (sous le capital de départ)" if p < -0.05 else ""),
+            f"   Il reste *{pct(100 - p)}* ({argent(cible - solde, usd_)})"]
 
 
 def res_bilan(cfg):
@@ -4198,7 +4201,7 @@ def _trade_from_json(t):
     return t
 
 
-BOT_VERSION = "4.3-cibles"
+BOT_VERSION = "4.3.1-cibles"
 
 
 def load_cadre(cfg):
@@ -4229,9 +4232,9 @@ def alerte(state, cle, texte):
 CLAVIER = {"keyboard": [[{"text": "💼 Compte live"}, {"text": "🏆 FTMO"}], [{"text": "⚡ Démo"}, {"text": "🧩 Stratégies"}, {"text": "📊 Bilan"}]],
            "resize_keyboard": True, "is_persistent": True}
 NOUVEAU = "\n".join([
-    "🆕 *Bot mis à jour (v4.3) : avancement vers ta cible*",
-    "🎯 Le bilan montre pour chaque compte le pourcentage atteint et ce qu'il reste.",
-    "Cibles : FTMO 11 000 $ · Démo 1 000 000 $ · Live 1 000 $."])
+    "🆕 *Bot mis à jour (v4.3.1) : pourcentage corrigé*",
+    "🎯 0 % = ton capital de départ, 100 % = ta cible. Exemple FTMO : 10 000 $ = 0 %, 10 500 $ = 50 %, 11 000 $ = 100 %.",
+    "Départs : FTMO 10 000 $ · Démo 100 000 $ · Live 100 $."])
 
 
 def run_once(cfg, state):
