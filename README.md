@@ -58,7 +58,7 @@ La note de Claude ne peut pas être testée sur le passé : c'est elle qui doit 
 - **/matin** : récapitulatif du jour.
 - **/plan** : refait l'analyse du soir maintenant.
 - **/bilan** : bilan de la semaine en cours, puis résultats réels de la semaine et du mois (FTMO et démo).
-- **/ftmo, /demo, /balke, /nasdaq** : affichent aussi le résultat de la semaine (depuis lundi 0h) et du mois (depuis le 1er), lu chez le broker, frais compris, trades terminés seulement.
+- **/ftmo, /demo, /balke, /nasdaq** : affichent aussi le résultat de la semaine (depuis lundi 0h) et du mois (depuis le 1er), lu chez le broker, frais compris, trades terminés seulement. Le ratio est donné en R (gain ou perte ÷ risque au SL) pour les trades du bot ; les trades à la main restent en $.
 - **/r** : tes R réels de la semaine, d'après tes réponses aux boutons.
 
 ### 👤 Trades pris : No trade / 1 position / 3 positions
