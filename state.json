@@ -2348,7 +2348,7 @@
   "5m|ob|2026-12-24T09:45:00+00:00": "VOTE",
   "5m|ob|2026-12-24T17:30:00+00:00": "VOTE"
  },
- "version": "3.11-notes",
+ "version": "3.12-nasdaq",
  "warned": [],
  "tg_offset": 541853555,
  "carnet": {
@@ -2975,6 +2975,16 @@
  },
  "balke_ftmo": {
   "pos": null,
+  "trades": []
+ },
+ "nasdaq": {
+  "symboles": {},
+  "faits": [],
+  "attente": [],
+  "comptes": {
+   "demo": {},
+   "ftmo": {}
+  },
   "trades": []
  }
 }
