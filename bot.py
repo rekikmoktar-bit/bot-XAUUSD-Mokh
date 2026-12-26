@@ -40,6 +40,7 @@ import contextlib
 import hashlib
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -1412,6 +1413,7 @@ def ftmo_status(cfg, state):
         return f"⚠️ FTMO : {e}"
     return (f"🏆 *FTMO Challenge*\nSolde {float(info.get('balance', 0)):.2f} $ · équité {float(info.get('equity', 0)):.2f} $\n"
             f"Perte du jour : {max(ftmo_day_loss(f, info), 0):.0f} $ / stop {d['stop_jour_usd']:.0f} $\n"
+            + "\n".join(res_lignes(cfg, "ftmo", float(info.get("balance", 0)))) + "\n"
             f"Positions ouvertes : {n} · lot actuel {ftmo_lot(d, float(info.get('balance', 0))):g} × {d['positions']}"
             + (f" (flexible : {d['lot']:g} par {d['palier_usd']:g} $)" if d.get("palier_usd") else " (fixe)"))
 
@@ -1495,6 +1497,7 @@ def demo_status(cfg, state):
         return f"⚠️ Compte démo : {e}"
     lines = [f"⚡ *Compte démo* {info.get('broker', '')} · {info.get('server', '')}",
              f"Solde {float(info.get('balance', 0)):,.2f} $ · équité {float(info.get('equity', 0)):,.2f} $".replace(",", " "),
+             *res_lignes(cfg, "demo", float(info.get("balance", 0))),
              f"Auto : {'✅ ' + ', '.join(d['auto_niveaux']) if d['execution_auto'] else '❌'} · bouton : {'✅' if d['bouton_execution'] else '❌'} · "
              f"{d['positions']} position(s) · {d['lot_par_palier']:g} lot par {d['palier_usd']:g} $ · auto dès {d['auto_votes']}/5",
              f"Positions {sym} ouvertes : {len(pos)}"]
@@ -1704,8 +1707,11 @@ def balke_status(cfg, state):
     """Réponse à /balke : démo, puis FTMO."""
     d = balke_cfg(cfg)
     out = balke_etat(d, state.get("balke") or {}, "démo", d["actif"], d["lot"])
+    if demo_on(cfg):
+        out += "\n" + "\n".join(res_lignes(cfg, "demo", kinds=("balke",)))
     if ftmo_on(cfg):
         out += "\n\n" + balke_etat(d, state.get("balke_ftmo") or {}, "FTMO", d["ftmo"], d["lot_ftmo"])
+        out += "\n" + "\n".join(res_lignes(cfg, "ftmo", kinds=("balke",)))
     return out
 
 
@@ -2171,12 +2177,125 @@ def run_nasdaq(cfg, state):
         raise DemoError(" ; ".join(pannes))
 
 
+# ───────────────────────────── résultats réels de la semaine et du mois ─────────────────────────────
+# Lus dans l'historique du broker (profit, commission, swap et frais). Seuls les trades terminés comptent.
+RES_NOMS = {"or": "Or (bot)", "balke": "Balke", "RP": "Repli Nasdaq", "VO": "Volatilité Nasdaq", "OU": "Ouverture Nasdaq", "main": "À la main"}
+RES_CACHE = {}
+MOIS_FR = ("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre")
+
+
+def res_type(comment):
+    """Stratégie d'une position d'après le commentaire de son ordre d'ouverture."""
+    c = str(comment or "").upper()
+    if "BALKE" in c:
+        return "balke"
+    m = re.match(r"(?:FT)?NQ(RP|VO|OU)\b", c)
+    if m:
+        return m.group(1)
+    return "or" if re.match(r"(?:XB|FT)[0-9A-F]{8}\b", c) else "main"
+
+
+def res_debuts(now):
+    """Début de la semaine (lundi 0h) et du mois, heure de Paris."""
+    p = now.tz_convert(PARIS).normalize()
+    return (p.tz_localize(None) - pd.Timedelta(days=p.dayofweek)).tz_localize(PARIS), p.tz_localize(None).replace(day=1).tz_localize(PARIS)
+
+
+def res_deals(compte):
+    """Sorties de positions des dernières semaines : date, stratégie, identifiant du trade, résultat net. Le compte doit être sélectionné."""
+    old = RES_CACHE.get(compte)
+    if old and time.time() - old[0] < 60:
+        return old[1]
+    now = pd.Timestamp.now(tz="UTC")
+    first = min(res_debuts(now))
+    end = int(now.timestamp()) + 2 * 86400  # l'heure du broker est en avance sur UTC
+    rows = None
+    for back in (21, 7, 1):  # on remonte avant le début du mois pour retrouver l'ouverture des trades ; moins loin si c'est trop long
+        try:
+            rows = bs_call("GET", f"/history/deals?from={int(first.timestamp()) - back * 86400}&to={end}") or []
+            break
+        except DemoError as e:
+            if "range_too_large" not in str(e):
+                raise
+    if rows is None:
+        raise DemoError("historique trop long pour le broker")
+    opened, out = {}, []
+    for d in rows:
+        if d.get("type") in ("buy", "sell") and d.get("entry") == "in":
+            o = opened.setdefault(d.get("position"), dict(c=d.get("comment"), cost=0.0, vol=0.0))
+            o["cost"] += sum(float(d.get(k) or 0) for k in ("profit", "commission", "swap", "fee"))
+            o["vol"] += float(d.get("volume") or 0)
+    for d in rows:
+        if d.get("type") not in ("buy", "sell") or d.get("entry") not in ("out", "out_by", "inout"):
+            continue
+        o = opened.get(d.get("position"))
+        part = min(float(d.get("volume") or 0) / o["vol"], 1.0) if o and o["vol"] else 0.0
+        net = sum(float(d.get(k) or 0) for k in ("profit", "commission", "swap", "fee")) + (o["cost"] * part if o else 0.0)
+        # heure du broker = New York + 7 h
+        t = (pd.Timestamp(int(d["time_msc"]), unit="ms") - pd.Timedelta(hours=7)).tz_localize(NY, ambiguous=True, nonexistent="shift_forward").tz_convert(PARIS)
+        kind = res_type(o["c"]) if o else "main"
+        tid = str(o["c"]).split(" ")[0] + ("" if kind == "or" else str(d.get("position"))) if o and kind != "main" else str(d.get("position"))
+        out.append(dict(t=t, kind=kind, tid=tid, net=net))
+    RES_CACHE[compte] = (time.time(), out)
+    return out
+
+
+def res_somme(deals, debut, kinds=None):
+    """(net, nombre de trades, gagnants, net par stratégie). Les 3 ou 4 positions d'un signal or comptent pour un seul trade."""
+    x = [d for d in deals if d["t"] >= debut and (kinds is None or d["kind"] in kinds)]
+    par, tr = {}, {}
+    for d in x:
+        par[d["kind"]] = par.get(d["kind"], 0.0) + d["net"]
+        tr[d["tid"]] = tr.get(d["tid"], 0.0) + d["net"]
+    return sum(par.values()), len(tr), sum(v > 0 for v in tr.values()), par
+
+
+def res_lignes(cfg, compte, solde=None, kinds=None):
+    """Bloc « semaine / mois » d'un compte. Ne fait jamais échouer la réponse qui le contient."""
+    try:
+        with nas_env(compte):
+            deals = res_deals(compte)
+    except Exception as e:  # noqa: BLE001
+        print(f"Résultats {compte} illisibles ({e})")
+        return ["📅 Résultats de la semaine et du mois indisponibles pour l'instant"]
+    now = pd.Timestamp.now(tz="UTC")
+    sem, mois = res_debuts(now)
+    out = []
+    for nom, debut in (("Semaine", sem), (f"Mois ({MOIS_FR[mois.month - 1]})", mois)):
+        net, n, win, par = res_somme(deals, debut, kinds)
+        if not n:
+            out.append(f"📅 {nom} : aucun trade terminé")
+            continue
+        total = net if kinds is None else res_somme(deals, debut)[0]
+        base = solde - total if solde else 0
+        out.append(f"📅 {nom} : *{usd(net)}*" + (f" ({100 * net / base:+.2f} %)" if base > 0 else "") + f" · {n} trade{'s' if n > 1 else ''}, {win} gagnant{'s' if win > 1 else ''}")
+        if len(par) > 1:
+            out.append("   " + " · ".join(f"{RES_NOMS[k]} {usd(par[k])}" for k in RES_NOMS if k in par))
+    return out
+
+
+def res_bilan(cfg):
+    """Résultats réels des deux comptes, pour /bilan et le bilan automatique du vendredi."""
+    out = []
+    for c, nom, on in (("ftmo", "🏆 *FTMO*", ftmo_on), ("demo", "⚡ *Démo*", demo_on)):
+        if on(cfg):
+            try:
+                with nas_env(c):
+                    solde = float((ftmo_account(cfg) if c == "ftmo" else demo_account(cfg)).get("balance", 0))
+            except Exception:  # noqa: BLE001
+                solde = None
+            out += [f"{nom}" + (f" · solde {usd(solde)[1:]}" if solde else "")] + res_lignes(cfg, c, solde)
+    return "\n━━━━━━━━━━\n💼 *Résultats réels* (trades terminés, frais compris)\n" + "\n".join(out) if out else ""
+
+
 def nas_status(cfg, state):
     """Réponse à /nasdaq."""
     d, n = nas_cfg(cfg), nas_state(state)
     out = [f"📈 *Nasdaq (US100)* · démo {'✅' if d['actif'] and demo_on(cfg) else '❌'} · FTMO {'✅' if 'ftmo' in nas_comptes(cfg) else '❌'}"]
     for c, nom in (("demo", "Démo"), ("ftmo", "FTMO")):
         out += ["", f"*{nom}* · lot par {d['palier_ftmo_usd' if c == 'ftmo' else 'palier_usd']:g} $"]
+        if ftmo_on(cfg) if c == "ftmo" else demo_on(cfg):
+            out += res_lignes(cfg, c, kinds=("RP", "VO", "OU"))
         for s, lab in NAS_NOM.items():
             tr = [t for t in n["trades"] if t["compte"] == c and t["strat"] == s]
             p = n["comptes"][c].get(s)
@@ -2189,7 +2308,7 @@ def nas_status(cfg, state):
             by.setdefault(t["note"], []).append(t["gain"] / t["risque"])
     if by:
         out += ["", "🧠 Par note de Claude : " + " · ".join(f"{k}/10 : {len(v)} trades, {np.mean(v):+.2f}R" for k, v in sorted(by.items()))]
-    return "\n".join(out + ["_Gains estimés, hors frais._"])
+    return "\n".join(out + ["_Semaine et mois : résultats réels du broker. Le reste est estimé, hors frais._"])
 
 
 def nas_test(cfg, state):
@@ -3812,7 +3931,7 @@ def maybe_weekly_report(state, cfg, force=False):
     after_close = (ny.day_of_week == 4 and ny.hour >= 17) or ny.day_of_week == 5 or (ny.day_of_week == 6 and ny.hour < 18)
     week = week_id(now)
     if force or (cfg.get("weekly_report", True) and after_close and state.get("last_report") != week):
-        send(weekly_report(state, cfg, week) + "\n" + my_r_report(state, cfg, week, head=False))
+        send(weekly_report(state, cfg, week) + "\n" + my_r_report(state, cfg, week, head=False) + res_bilan(cfg))
         if not force:
             state["last_report"] = week
 
@@ -4463,7 +4582,7 @@ def run_carnet(cfg, state, cadre=None):
     add_followed(state, tf, t, dec, t["opened"])
 
 
-BOT_VERSION = "3.12.1-nasdaq"
+BOT_VERSION = "3.13-resultats"
 
 
 def load_cadre(cfg):
@@ -4501,12 +4620,10 @@ def run_once(cfg, state):
             migrate_open_trades(cfg, state)
             state["last"] = {}  # nouvelle source de prix : on repart des bougies à venir, sans renvoyer le passé
         send(
-            "🆕 *Bot mis à jour (v3.12) : le Nasdaq arrive*\n"
-            "• 📈 3 stratégies US100 sur la démo et sur FTMO : achat sur repli, cassure de volatilité, cassure des 30 min d'ouverture\n"
-            "• 🗳️ Chaque trade a son accord sur 5 et 🧠 la note de Claude sur 10 (pour info, ils ne bloquent pas l'ordre)\n"
-            "• 📏 Lots flexibles : 0,10 / 0,05 / 0,05 par 2 000 $ sur la démo, par 10 000 $ sur FTMO\n"
-            "• 🛡️ FTMO : les limites de perte comptent l'or et le Nasdaq ensemble\n"
-            "• /nasdaq : trades en cours et résultats\n"
+            "🆕 *Bot mis à jour (v3.13)*\n"
+            "• 📅 /ftmo, /demo, /balke et /nasdaq affichent le résultat de la semaine et du mois\n"
+            "• 💼 /bilan ajoute les résultats réels des deux comptes, par stratégie\n"
+            "Ce sont les vrais résultats du broker, frais compris (trades terminés seulement).\n"
         )
         print(official_figures() or "Chiffres officiels : non disponibles")
     state["version"] = BOT_VERSION
@@ -4786,7 +4903,7 @@ HELP = ("🤖 *Commandes du bot XAUUSD*\n"
         "/test : vérifie toutes les fonctionnalités (prix, stratégies, Time Machine, risque, annonces, Claude)\n"
         "/matin : récapitulatif du jour (sens, Asie, niveaux, news, scénarios)\n"
         "/plan : refait l'analyse du soir maintenant\n"
-        "/bilan : bilan de la semaine en cours\n"        "/r : tes R de la semaine (trades que tu as pris : 1 ou 3 positions)\n"
+        "/bilan : bilan de la semaine en cours, et résultats réels de la semaine et du mois\n"        "/r : tes R de la semaine (trades que tu as pris : 1 ou 3 positions)\n"
         "/demo : compte démo PU Prime (solde, positions, réglages)\n"
         "/balke : stratégie Range Balke sur la démo et FTMO (trade en cours, résultats)\n"
         "/ftmo : compte FTMO (solde, perte du jour, positions)\n"
