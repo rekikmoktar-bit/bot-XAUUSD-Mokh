@@ -2349,9 +2349,9 @@
   "5m|ob|2026-12-24T09:45:00+00:00": "VOTE",
   "5m|ob|2026-12-24T17:30:00+00:00": "VOTE"
  },
- "version": "4.0-trois-comptes",
+ "version": "4.1-boutons",
  "warned": [],
- "tg_offset": 541853557,
+ "tg_offset": 541853569,
  "calage": [
   [
    1798134660,
