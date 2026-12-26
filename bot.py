@@ -1159,11 +1159,11 @@ def demo_execute(cfg, state, tid, mode):
     except DemoError as e:
         if "pos" in locals() and pos:
             trades[tid] = dict(mode=mode, t=pd.Timestamp.now(tz="UTC").isoformat(), dir=t["dir"], lots=lots,
-                               price=price, sym=sym, positions=pos, digits=digits)
+                               price=price, sym=sym, positions=pos, digits=digits, sl=round(sl, digits))
         done = f" ({len(pos)} position(s) passée(s) avant l'erreur)" if "pos" in locals() and pos else ""
         return f"⚠️ Exécution démo impossible pour {ref} : {e}{done}"
     trades[tid] = dict(mode=mode, t=pd.Timestamp.now(tz="UTC").isoformat(), dir=t["dir"], lots=lots, price=price, sym=sym,
-                       positions=pos, digits=digits)
+                       positions=pos, digits=digits, sl=round(sl, digits))
     how = "automatique" if mode == "auto" else "depuis le bouton"
     return "\n".join([
         f"⚡ *Exécuté sur le compte démo* · {how}",
@@ -1348,10 +1348,10 @@ def ftmo_execute(cfg, state, tid, mode):
                     pos[-1]["sl_apres_tp3"] = round(t["tp2"], digits)
     except DemoError as e:
         if pos:
-            f["trades"][tid] = dict(mode=mode, dir=t["dir"], positions=pos, digits=digits)
+            f["trades"][tid] = dict(mode=mode, dir=t["dir"], positions=pos, digits=digits, sl=round(sl, digits))
         return f"⚠️ FTMO · exécution impossible pour {ref} : {e}" + (f" ({len(pos)} position(s) passée(s))" if pos else "")
     f["trades"][tid] = dict(mode=mode, t=pd.Timestamp.now(tz="UTC").isoformat(), dir=t["dir"], lots=lots, price=price,
-                            sym=sym, positions=pos, digits=digits)
+                            sym=sym, positions=pos, digits=digits, sl=round(sl, digits))
     return "\n".join([
         f"🏆 *Exécuté sur FTMO* · {'automatique' if mode == 'auto' else 'depuis le bouton'}",
         f"{'🟢 BUY' if lng else '🔴 SELL'} {sym} · {n} × {lots:g} lot à {px(price)}",
@@ -1719,9 +1719,10 @@ def balke_etat(d, st, nom, actif, lot):
     tr, pos = st.get("trades") or [], st.get("pos")
     tot = sum(t["gain"] * t["lot"] * t["contrat"] for t in tr)
     win = sum(t["gain"] > 0 for t in tr)
+    tot_r = sum(t["gain"] / t["risque"] for t in tr if t.get("risque"))
     lines = [f"📦 *Range Balke* · {nom} · {'✅ actif' if actif else '❌ arrêté'} · 1 × {lot:g} lot · SL {d['sl_pct']:g} %",
              (f"En cours : {'BUY' if pos['dir'] == 1 else 'SELL'} à {px(pos['entree'])} · SL {px(pos['sl'])}" if pos else "Aucun trade en cours"),
-             f"Terminés : {len(tr)}" + (f" · {win} gagnants ({100 * win / len(tr):.0f} %) · {usd(tot)} hors frais (estimé)" if tr else "")]
+             f"Terminés : {len(tr)}" + (f" · {win} gagnants ({100 * win / len(tr):.0f} %) · {usd(tot)} · {rtxt(tot_r)} hors frais (estimé)" if tr else "")]
     return "\n".join(lines)
 
 
@@ -2201,7 +2202,28 @@ def res_debuts(now):
     return (p.tz_localize(None) - pd.Timedelta(days=p.dayofweek)).tz_localize(PARIS), p.tz_localize(None).replace(day=1).tz_localize(PARIS)
 
 
-def res_deals(compte):
+def res_sl(cfg, compte):
+    """{identifiant de position: (SL de départ, taille du contrat)} pour les trades du bot, d'après son état."""
+    state, out = DEMO.get("state") or {}, {}
+    oz = float(cfg.get("oz_per_lot", 100))
+    for t in ((state.get(compte) or {}).get("trades") or {}).values():
+        sl, p = t.get("sl"), t.get("positions") or []
+        if sl is None and len(p) > 1:  # anciens trades : SL retrouvé avec l'écart entre TP1 et TP2
+            r1, r2 = float(cfg["tp1_r"]), float(cfg["tp2_r"])
+            if r2 > r1:
+                sl = p[0]["tp"] - (p[1]["tp"] - p[0]["tp"]) / (r2 - r1) * (r1 + 1)
+        if sl is not None:
+            out.update({str(x["id"]): (float(sl), oz) for x in p})
+    b = state.get("balke_ftmo" if compte == "ftmo" else "balke") or {}
+    n = state.get("nasdaq") or {}
+    for t in ((b.get("trades") or []) + [b.get("pos")] + [x for x in n.get("trades") or [] if x.get("compte") == compte]
+              + list(((n.get("comptes") or {}).get(compte) or {}).values())):
+        if t and t.get("sl") and t.get("id"):
+            out[str(t["id"])] = (float(t["sl"]), float(t.get("contrat") or 1))
+    return out
+
+
+def res_deals(cfg, compte):
     """Sorties de positions des dernières semaines : date, stratégie, identifiant du trade, résultat net. Le compte doit être sélectionné."""
     old = RES_CACHE.get(compte)
     if old and time.time() - old[0] < 60:
@@ -2222,9 +2244,18 @@ def res_deals(compte):
     opened, out = {}, []
     for d in rows:
         if d.get("type") in ("buy", "sell") and d.get("entry") == "in":
-            o = opened.setdefault(d.get("position"), dict(c=d.get("comment"), cost=0.0, vol=0.0))
+            o = opened.setdefault(d.get("position"), dict(c=d.get("comment"), cost=0.0, vol=0.0, prix=float(d.get("price") or 0)))
             o["cost"] += sum(float(d.get(k) or 0) for k in ("profit", "commission", "swap", "fee"))
             o["vol"] += float(d.get("volume") or 0)
+    # risque de départ de chaque trade du bot ; un signal or = toutes ses positions ensemble (4 positions au SL = -1R)
+    sls, risk = res_sl(cfg, compte), {}
+    for pid, o in opened.items():
+        o["kind"] = res_type(o["c"])
+        o["tid"] = str(o["c"]).split(" ")[0] if o["kind"] == "or" else str(pid)
+        sl = sls.get(str(pid))
+        one = abs(o["prix"] - sl[0]) * o["vol"] * sl[1] if sl and o["kind"] != "main" else 0
+        old_r = risk.get(o["tid"], 0.0)
+        risk[o["tid"]] = old_r + one if one and old_r is not None else None
     for d in rows:
         if d.get("type") not in ("buy", "sell") or d.get("entry") not in ("out", "out_by", "inout"):
             continue
@@ -2233,28 +2264,30 @@ def res_deals(compte):
         net = sum(float(d.get(k) or 0) for k in ("profit", "commission", "swap", "fee")) + (o["cost"] * part if o else 0.0)
         # heure du broker = New York + 7 h
         t = (pd.Timestamp(int(d["time_msc"]), unit="ms") - pd.Timedelta(hours=7)).tz_localize(NY, ambiguous=True, nonexistent="shift_forward").tz_convert(PARIS)
-        kind = res_type(o["c"]) if o else "main"
-        tid = str(o["c"]).split(" ")[0] + ("" if kind == "or" else str(d.get("position"))) if o and kind != "main" else str(d.get("position"))
-        out.append(dict(t=t, kind=kind, tid=tid, net=net))
+        kind, tid = (o["kind"], o["tid"]) if o else ("main", str(d.get("position")))
+        out.append(dict(t=t, kind=kind, tid=tid, net=net, r=net / risk[tid] if risk.get(tid) else None))
     RES_CACHE[compte] = (time.time(), out)
     return out
 
 
 def res_somme(deals, debut, kinds=None):
-    """(net, nombre de trades, gagnants, net par stratégie). Les 3 ou 4 positions d'un signal or comptent pour un seul trade."""
+    """(net, nombre de trades, gagnants, net par stratégie, R par trade, R par stratégie). Les 3 ou 4 positions d'un signal or comptent pour un seul trade."""
     x = [d for d in deals if d["t"] >= debut and (kinds is None or d["kind"] in kinds)]
-    par, tr = {}, {}
+    par, tr, rt, rk = {}, {}, {}, {}
     for d in x:
         par[d["kind"]] = par.get(d["kind"], 0.0) + d["net"]
         tr[d["tid"]] = tr.get(d["tid"], 0.0) + d["net"]
-    return sum(par.values()), len(tr), sum(v > 0 for v in tr.values()), par
+        if d["r"] is not None:
+            rt[d["tid"]] = rt.get(d["tid"], 0.0) + d["r"]
+            rk[d["kind"]] = rk.get(d["kind"], 0.0) + d["r"]
+    return sum(par.values()), len(tr), sum(v > 0 for v in tr.values()), par, rt, rk
 
 
 def res_lignes(cfg, compte, solde=None, kinds=None):
     """Bloc « semaine / mois » d'un compte. Ne fait jamais échouer la réponse qui le contient."""
     try:
         with nas_env(compte):
-            deals = res_deals(compte)
+            deals = res_deals(cfg, compte)
     except Exception as e:  # noqa: BLE001
         print(f"Résultats {compte} illisibles ({e})")
         return ["📅 Résultats de la semaine et du mois indisponibles pour l'instant"]
@@ -2262,15 +2295,19 @@ def res_lignes(cfg, compte, solde=None, kinds=None):
     sem, mois = res_debuts(now)
     out = []
     for nom, debut in (("Semaine", sem), (f"Mois ({MOIS_FR[mois.month - 1]})", mois)):
-        net, n, win, par = res_somme(deals, debut, kinds)
+        net, n, win, par, rt, rk = res_somme(deals, debut, kinds)
         if not n:
             out.append(f"📅 {nom} : aucun trade terminé")
             continue
         total = net if kinds is None else res_somme(deals, debut)[0]
         base = solde - total if solde else 0
-        out.append(f"📅 {nom} : *{usd(net)}*" + (f" ({100 * net / base:+.2f} %)" if base > 0 else "") + f" · {n} trade{'s' if n > 1 else ''}, {win} gagnant{'s' if win > 1 else ''}")
+        out.append(f"📅 {nom} : *{usd(net)}*" + (f" ({100 * net / base:+.2f} %)" if base > 0 else "")
+                   + f" · {n} trade{'s' if n > 1 else ''}, {win} gagnant{'s' if win > 1 else ''}")
+        if rt:
+            out.append(f"   ⚖️ {'Ratio' if len(rt) == n else 'Ratio des trades du bot'} : gagnés {rtxt(sum(v for v in rt.values() if v > 0))} · "
+                       f"perdus {rtxt(sum(v for v in rt.values() if v < 0))} · net *{rtxt(sum(rt.values()))}*")
         if len(par) > 1:
-            out.append("   " + " · ".join(f"{RES_NOMS[k]} {usd(par[k])}" for k in RES_NOMS if k in par))
+            out.append("   " + " · ".join(f"{RES_NOMS[k]} {usd(par[k])}" + (f" ({rtxt(rk[k])})" if k in rk else "") for k in RES_NOMS if k in par))
     return out
 
 
@@ -2300,7 +2337,7 @@ def nas_status(cfg, state):
             tr = [t for t in n["trades"] if t["compte"] == c and t["strat"] == s]
             p = n["comptes"][c].get(s)
             out.append(f"• {lab} ({d['lot_par_palier'][s]:g}) : " + (f"{len(tr)} terminés, {sum(t['gain'] > 0 for t in tr)} gagnants, "
-                       f"{usd(sum(t['gain'] * t['lot'] * t['contrat'] for t in tr))}" if tr else "aucun terminé")
+                       f"{usd(sum(t['gain'] * t['lot'] * t['contrat'] for t in tr))} ({rtxt(sum(t['gain'] / t['risque'] for t in tr))})" if tr else "aucun terminé")
                        + (f"\n   en cours : {'BUY' if p['dir'] == 1 else 'SELL'} {p['lot']:g} lot à {pxr(p['entree'])}, SL {pxr(p['sl'])}" if p else ""))
     by = {}
     for t in n["trades"]:
@@ -4582,7 +4619,7 @@ def run_carnet(cfg, state, cadre=None):
     add_followed(state, tf, t, dec, t["opened"])
 
 
-BOT_VERSION = "3.13-resultats"
+BOT_VERSION = "3.14-ratio"
 
 
 def load_cadre(cfg):
@@ -4620,10 +4657,10 @@ def run_once(cfg, state):
             migrate_open_trades(cfg, state)
             state["last"] = {}  # nouvelle source de prix : on repart des bougies à venir, sans renvoyer le passé
         send(
-            "🆕 *Bot mis à jour (v3.13)*\n"
-            "• 📅 /ftmo, /demo, /balke et /nasdaq affichent le résultat de la semaine et du mois\n"
-            "• 💼 /bilan ajoute les résultats réels des deux comptes, par stratégie\n"
-            "Ce sont les vrais résultats du broker, frais compris (trades terminés seulement).\n"
+            "🆕 *Bot mis à jour (v3.14)*\n"
+            "• ⚖️ Les résultats de la semaine et du mois s'affichent aussi en ratio (R) : R gagnés, R perdus et net\n"
+            "1R = le risque du trade au SL. Exemple : -1R = SL touché, +2R = gain de 2 fois le risque.\n"
+            "Tes trades à la main restent en $ : le broker ne donne pas leur SL de départ.\n"
         )
         print(official_figures() or "Chiffres officiels : non disponibles")
     state["version"] = BOT_VERSION
