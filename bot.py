@@ -873,7 +873,7 @@ def reperes(cfg, state, c, info):
                 s.pop(k, None)
         s["empreinte_ref"] = empreinte(c)
     base = info["solde"] if c == "ftmo" else info["equite"]
-    jour, lundi = p.strftime("%Y-%m-%d"), (p.tz_localize(None).normalize() - pd.Timedelta(days=p.dayofweek)).strftime("%Y-%m-%d")
+    jour, lundi = p.strftime("%Y-%m-%d"), (p.tz_localize(None).normalize() - pd.Timedelta(days=p.day_of_week)).strftime("%Y-%m-%d")
     if (s.get("jour") or {}).get("date") != jour:
         s["jour"] = dict(date=jour, solde=base)
     if (s.get("semaine") or {}).get("date") != lundi:
@@ -961,9 +961,13 @@ def ordre(sym, sg, lot, sl, tp, tag, cle):
     corps = dict(symbol=sym, type="buy" if sg == 1 else "sell", volume=lot, sl=sl, comment=tag)
     if tp:
         corps["tp"] = tp
-    res = bs_call("POST", "/orders", corps, key=cle) or {}
+    try:
+        res = bs_call("POST", "/orders", corps, key=cle) or {}
+    except DemoError as e:
+        e.refus = "trade_rejected" in str(e) or "not_sent" in str(e)  # refus définitif : il faudra une nouvelle clé
+        raise
     r = res.get("result") or {}
-    if res.get("state") not in ("completed", "placed", "partial") or not (r.get("position") or r.get("order")):
+    if res.get("state") not in ("completed", "placed", "partial", "executed") or not (r.get("position") or r.get("order")):
         err = DemoError(f"ordre refusé ou non confirmé ({res.get('state', '?')} {res.get('message', '')})".replace(" )", ")"))
         err.refus = res.get("state") in ("rejected", "not_sent", "not_executed")
         raise err
@@ -972,14 +976,14 @@ def ordre(sym, sg, lot, sl, tp, tag, cle):
 
 def deplacer_sl(pid, sl, tp):
     res = bs_call("PATCH", f"/positions/{pid}", dict(sl=sl, tp=tp or 0), key=f"sl-{pid}-{sl}-{int(time.time() // 60)}") or {}
-    if res.get("state") not in ("completed", "placed", "partial"):
+    if res.get("state") not in ("completed", "placed", "partial", "executed"):
         raise DemoError(f"SL non déplacé ({res.get('state', '?')} {res.get('message', '')})")
 
 
 def fermer(pid, volume):
     """Ferme une position. La clé change à chaque minute : un refus passé ne bloque pas l'essai suivant."""
     res = bs_call("POST", f"/positions/{pid}/close", dict(volume=volume), key=f"close-{pid}-{int(time.time() // 60)}") or {}
-    if res.get("state") not in ("completed", "placed", "partial"):
+    if res.get("state") not in ("completed", "placed", "partial", "executed"):
         raise DemoError(f"position {pid} pas encore fermée ({res.get('state', '?')} {res.get('message', '')})")
     return float((res.get("result") or {}).get("price") or 0)
 
@@ -1208,9 +1212,9 @@ def suivre(cfg, state, tid, ev):
 # ── compte live : boutons d'activation ──
 AIDE_LIVE = "\n".join([
     "💼 *Compte live : pas encore relié*", "",
-    "1️⃣ Va sur brokersocket.com → Accounts → Connect account → MT5.",
-    "2️⃣ Tape toi-même le numéro, le mot de passe et le serveur de ton compte PU Prime. Ne les envoie jamais ici ni à Claude.",
-    "3️⃣ Copie l'identifiant du compte (Account ID) donné par Brokersocket.",
+    "1️⃣ Va sur brokersocket.com → Accounts → Connect account → MT5, compte personnel.",
+    "2️⃣ Tape toi-même le serveur, le numéro et le mot de passe de ton compte PU Prime. Ne les envoie jamais ici ni à Claude.",
+    "3️⃣ Page « API key » de Brokersocket : copie l'identifiant de ce compte (il commence par acc\\_).",
     "4️⃣ GitHub → dépôt du bot → Settings → Secrets and variables → Actions → New repository secret : nom LIVE\\_ACCOUNT\\_ID, valeur : l'identifiant.",
     "5️⃣ Attends 5 minutes, appuie sur 💼 Compte live, vérifie le solde, puis « Activer ».", "",
     "Tant que tu n'as pas activé, le bot ne passe aucun ordre sur ce compte."])
@@ -1415,7 +1419,7 @@ class Bougies(dict):
         if tf == "M5":
             self.derniere = d.index[-1]
         if tf == "D1":
-            d = d[(d.index.dayofweek < 5) & (d.index <= self.srv)]
+            d = d[(d.index.day_of_week < 5) & (d.index <= self.srv)]
             if self.marche == "nas":
                 m5 = self["M5"]
                 g = m5.groupby(m5.index.normalize())
@@ -1447,7 +1451,7 @@ def table_nc(cfg, B):
     h1, cadre = cadre_nas(B)
     x = compute(h1, cfg, HTF["1h"], cadre)
     t = B["H1"].index[-1] + pd.Timedelta(hours=1)
-    vendredi_soir = t.dayofweek == 4 and t.hour >= 22  # 15h à New York
+    vendredi_soir = t.day_of_week == 4 and t.hour >= 22  # 15h à New York
     row, sg = x.iloc[-1], signal_of(x.iloc[-1], "confluence")
     tr = make_trade(row, h1["Close"].iloc[-1], h1.index[-1], sg, "confluence", cfg) if sg else None
     ok = tr is not None and sum(tr["votes"]) == 5 and not vendredi_soir
@@ -1828,7 +1832,7 @@ def contexte_nas(B, now, sg):
     fmt = lambda z, f: "\n".join(f"{i.strftime(f)} O{r.Open:.0f} H{r.High:.0f} L{r.Low:.0f} C{r.Close:.0f}" for i, r in z.iterrows())
     news, _ = news_around(now)
     txt = "\n".join([
-        f"Heure de Paris : {hhmm(now)} ({['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'][jour.dayofweek]})",
+        f"Heure de Paris : {hhmm(now)} ({['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'][jour.day_of_week]})",
         f"Clôture d'hier {c.iloc[-1]:.0f} · MM20 {c.tail(20).mean():.0f} · MM50 {c.tail(50).mean():.0f} · MM200 {c.tail(200).mean():.0f}",
         f"Plus haut / bas d'hier : {old['High'].iloc[-1]:.0f} / {old['Low'].iloc[-1]:.0f} · 20 jours : {old['High'].tail(20).max():.0f} / {old['Low'].tail(20).min():.0f}",
         f"ATR journalier (20) : {float(rma(true_range(old), 20).iloc[-1]):.0f} points · variation 5 jours {100 * (c.iloc[-1] / c.iloc[-6] - 1):+.1f} % · 20 jours {100 * (c.iloc[-1] / c.iloc[-21] - 1):+.1f} %",
@@ -1959,7 +1963,7 @@ def res_type(comment):
 def res_debuts(now):
     """Début de la semaine (lundi 0h) et du mois, heure de Paris."""
     p = now.tz_convert(PARIS).normalize()
-    return (p.tz_localize(None) - pd.Timedelta(days=p.dayofweek)).tz_localize(PARIS), p.tz_localize(None).replace(day=1).tz_localize(PARIS)
+    return (p.tz_localize(None) - pd.Timedelta(days=p.day_of_week)).tz_localize(PARIS), p.tz_localize(None).replace(day=1).tz_localize(PARIS)
 
 
 def res_sl(cfg, compte):
