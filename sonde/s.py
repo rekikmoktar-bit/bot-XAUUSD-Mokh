@@ -1,9 +1,11 @@
-import sys,json
+import sys,json,time
 sys.path.insert(0,'.');import bot
-cfg=json.load(open('config.json'));st=json.load(open('state.json'));bot.DEMO.update(cfg=cfg,state=st)
-print('== debut');print(bot.res_bilan(cfg))
-for c in('ftmo','demo'):
-    with bot.nas_env(c): d=bot.res_deals(c)
-    print('CTRL',c,len(d),round(sum(x['net'] for x in d),2))
-for f in(bot.ftmo_status,bot.balke_status,bot.nas_status): print('-----');print(f(cfg,st))
+now=int(time.time())
+def go(n):
+    for p in(f'/journal/trades?from={now-86400*31}&to={now+86400}','/journal/trades','/journal/trades?limit=100'):
+        try:
+            r=bot.bs_call('GET',p);print('==',n,p.split('?')[0],str(type(r)),str(r)[:1500]);break
+        except Exception as e: print(n,p[:40],'erreur',e)
+go('demo')
+with bot.ftmo_account_env(): go('FTMO')
 print('== fin')
