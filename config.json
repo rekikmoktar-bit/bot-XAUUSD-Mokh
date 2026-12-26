@@ -169,7 +169,9 @@
       "fermeture_jour": 4,
       "stop_semaine": 6,
       "frein": 10,
-      "arret_total": 40
+      "arret_total": 40,
+      "positions": 1,
+      "tp_seul": 4
     }
   },
   "confirmation": {

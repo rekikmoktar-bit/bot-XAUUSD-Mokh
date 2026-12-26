@@ -12,6 +12,7 @@ Le bot tourne sur GitHub Actions toutes les 5 minutes. Il lit les prix, calcule 
 
 - **Lot** : risque ÷ perte du plus petit lot jusqu'au SL, recalculé à chaque trade avec la fiche du symbole chez ton broker (compte standard ou Cent). Si même le plus petit lot risque trop, le trade est refusé.
 - **Or 5/5** : 1 à 4 positions (TP1 à TP4), autant que le risque le permet.
+- **Live : une seule position par trade** (`positions`: 1). Sur l'or 5/5, elle vise TP4 (`tp_seul`: 4) et son SL monte à chaque TP touché.
 - **Live** : aucun ordre tant que tu n'as pas appuyé sur « 💼 Compte live », puis « Activer », puis « Oui ». Il s'éteint tout seul si le compte relié change ou si le gain affiché par le broker ne correspond pas au calcul du lot.
 - Un compte refuse tout ordre s'il n'est pas du bon type (démo, FTMO, réel).
 - Le bot ne ferme jamais tes trades passés à la main, mais il compte leur risque dans les limites FTMO.

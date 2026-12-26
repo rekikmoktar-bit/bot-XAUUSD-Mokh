@@ -661,6 +661,7 @@ COMPTES = {
 COMPTE_COMMUN = {
     "actif": False, "auto": True, "auto_votes": 5, "auto_niveaux": [], "bouton": True, "unite": "pct", "risques": {}, "risque_bouton": 0, "risque_bouton_max": 0,
     "meca_votes": 5,                    # stratégies mécaniques : accord minimum pour partir tout seul ; en dessous, tu décides avec le bouton (0 = toujours automatique)
+    "tp_seul": 4,                       # si "positions" = 1 : TP visé par l'unique position (le SL monte quand même à chaque TP touché)
     "positions": 4, "tp4_r": 4.0,       # or 5/5 : de 1 à 4 positions (TP1 à TP4), autant que le risque le permet
     "ecart_max_r": 0.5,                 # refus si le prix est déjà parti de plus de 0,5R vers le TP1
     "age_max_minutes": 240,             # bouton refusé si le trade a plus de 4 h
@@ -1143,11 +1144,12 @@ def executer(cfg, state, c, tid, mode):
             n, lot, perte, why = plan_or(cfg, state, c, t, st["tf"], info, spec, bid, ask)
             if why:
                 return f"⛔ {m['titre']} · {ref} non pris : {why}."
-            tps = [t["tp1"], t["tp2"], t["tp3"] if t.get("has_tp3", True) else t["tp2"], t["entry"] + sg * float(d["tp4_r"]) * t["risk"]][:n]
-            for k, tp in enumerate(tps):
-                tp = round(tp, chiffres)
+            tps = [t["tp1"], t["tp2"], t["tp3"] if t.get("has_tp3", True) else t["tp2"], t["entry"] + sg * float(d["tp4_r"]) * t["risk"]]
+            rangs = [int(d["tp_seul"]) - 1] if int(d["positions"]) == 1 else range(n)
+            for k, rang in enumerate(rangs):
+                tp = round(tps[rang], chiffres)
                 pid, _ = ordre(sym, sg, lot, sl, tp, f"{tag} {k + 1}/{n}", f"{tag}-{k + 1}-{n}")
-                pos.append(dict(id=pid, tp=tp, **({"sl_apres_tp3": round(t["tp2"], chiffres)} if k == 3 else {})))
+                pos.append(dict(id=pid, tp=tp, **({"sl_apres_tp3": round(t["tp2"], chiffres)} if rang == 3 else {})))
     except DemoError as e:
         if pos:
             trades[tid] = dict(mode=mode, t=pd.Timestamp.now(tz="UTC").isoformat(), dir=sg, lots=lot, price=prix, positions=pos, digits=chiffres, sl=sl,
@@ -1210,7 +1212,7 @@ def suivre(cfg, state, tid, ev):
                             try:
                                 deplacer_sl(p["id"], p["sl_apres_tp3"], p["tp"])
                                 miennes.remove(p)
-                                send(f"{nom} : TP3 touché, la 4e position continue vers {pxr(p['tp'])} (SL à {pxr(p['sl_apres_tp3'])}).")
+                                send(f"{nom} : TP3 touché, la dernière position continue vers {pxr(p['tp'])} (SL à {pxr(p['sl_apres_tp3'])}).")
                             except DemoError as e:
                                 print(f"{c} : 4e position non gardée ({e})")
                     ok = 0
@@ -4263,7 +4265,7 @@ def _trade_from_json(t):
     return t
 
 
-BOT_VERSION = "4.4-confirmation"
+BOT_VERSION = "4.4.1-live-1-position"
 
 
 def load_cadre(cfg):
@@ -4294,11 +4296,10 @@ def alerte(state, cle, texte):
 CLAVIER = {"keyboard": [[{"text": "💼 Compte live"}, {"text": "🏆 FTMO"}], [{"text": "⚡ Démo"}, {"text": "🧩 Stratégies"}, {"text": "📊 Bilan"}]],
            "resize_keyboard": True, "is_persistent": True}
 NOUVEAU = "\n".join([
-    "🆕 *Bot mis à jour (v4.4) : confirmation entre stratégies*",
-    "🤝 Chaque signal reçoit une note de confirmation sur 5 : le nombre d'autres stratégies déjà dans le même sens.",
-    "🏆 FTMO : quand 5 autres stratégies ou plus sont d'accord, le bot prend le trade tout seul (25 $ de risque), un seul par marché et par sens.",
-    "Les trades or 5/5 ne changent pas. Le reste : toujours toi, avec les boutons. Live : rien de nouveau en automatique.",
-    "⚡ Démo : 6 stratégies de plus. Les premiers jours, la note sera basse : le bot commence à compter maintenant."])
+    "🆕 *Bot mis à jour (v4.4.1) : une seule position sur le live*",
+    "💼 Compte live : 1 position par trade, jamais 4. Sur l'or (Confluence, Tendance), elle vise TP4.",
+    "✋ Le SL monte quand même : à l'entrée après TP1, à TP1 après TP2, à TP2 après TP3.",
+    "🏆 FTMO et ⚡ Démo ne changent pas. Le live reste éteint tant que tu ne l'actives pas."])
 
 
 def run_once(cfg, state):
