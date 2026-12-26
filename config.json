@@ -87,6 +87,7 @@
   "comptes": {
     "demo": {
       "actif": true,
+      "cible": 1000000,
       "meca_votes": 0,
       "unite": "pct",
       "risque_bouton": 1,
@@ -114,6 +115,7 @@
     },
     "live": {
       "actif": true,
+      "cible": 1000,
       "meca_votes": 5,
       "unite": "pct",
       "risque_bouton": 0.6,

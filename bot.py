@@ -1360,11 +1360,10 @@ def statut(cfg, state, c):
         return f"⚠️ {m['titre']} : {str(e)[:250]}"
     etat = "" if c != "live" else (" · ▶️ ACTIF" if live_allume(state) else " · ⏸ ÉTEINT")
     out = [f"{m['titre']}{etat}", f"Solde *{argent(info['solde'], info)}* · équité {argent(info['equite'], info)}"]
+    out += cible_lignes(cfg, c, info)
     if c != "demo" and (c == "ftmo" or live_allume(state)):
         e = etat_limites(cfg, state, c, info)
         if c == "ftmo":
-            reste = float(d["objectif"]) - info["solde"]
-            out.append(f"🎯 Objectif {argent(d['objectif'])}" + (f" · il manque {argent(reste)}" if reste > 0 else " · ✅ atteint"))
             out.append(f"Perte du jour : {argent(max(e['jour'], 0))} / {argent(d['stop_jour'])} · semaine : {argent(max(e['semaine'], 0))} / {argent(d['stop_semaine'])}")
         else:
             out.append(f"Perte du jour : {max(e['pj'], 0):.1f} % / {d['stop_jour']:g} % · semaine : {max(e['ps'], 0):.1f} % / {d['stop_semaine']:g} %")
@@ -2183,6 +2182,22 @@ def res_lignes(cfg, compte, info=None, kinds=None):
     return out
 
 
+def cible_lignes(cfg, c, info):
+    """Avancement vers la cible du compte (100 % = cible) : ce qui est fait, ce qui reste. Le bonus du broker ne compte pas."""
+    d = cconf(cfg, c)
+    cible, solde = float(d.get("cible") or d.get("objectif") or 0), info["solde"] / (100 if est_cent(info) else 1)
+    if cible <= 0:
+        return []
+    p = 100 * solde / cible
+    pct = lambda v: f"{v:.1f}".replace(".", ",") + " %"
+    plein = int(min(max(p, 0), 100) // 10)
+    usd_ = {"devise": "EUR" if info["devise"].upper() in ("EUR", "EUC") else "USD"}
+    if p >= 100:
+        return [f"🎯 Cible {argent(cible, usd_)} : ✅ *atteinte* ({pct(p)})"]
+    p = min(p, 99.9)  # jamais « 100 % » avant la cible
+    return [f"🎯 Cible {argent(cible, usd_)} : {'▓' * plein}{'░' * (10 - plein)} *{pct(p)}*", f"   Il reste *{pct(100 - p)}* ({argent(cible - solde, usd_)})"]
+
+
 def res_bilan(cfg):
     """Résultats réels de tous les comptes, pour /bilan et le bilan automatique du vendredi."""
     out = []
@@ -2193,7 +2208,7 @@ def res_bilan(cfg):
                     info = lire_compte(c)
             except Exception:  # noqa: BLE001
                 info = None
-            out += [inf["titre"] + (f" · solde {argent(info['solde'], info)}" if info else "")] + res_lignes(cfg, c, info)
+            out += [inf["titre"] + (f" · solde {argent(info['solde'], info)}" if info else "")] + (cible_lignes(cfg, c, info) if info else []) + res_lignes(cfg, c, info)
     return "\n━━━━━━━━━━\n💼 *Résultats réels* (trades terminés, frais compris)\n" + "\n".join(out) if out else ""
 
 
@@ -4183,7 +4198,7 @@ def _trade_from_json(t):
     return t
 
 
-BOT_VERSION = "4.2-5sur5"
+BOT_VERSION = "4.3-cibles"
 
 
 def load_cadre(cfg):
@@ -4214,10 +4229,9 @@ def alerte(state, cle, texte):
 CLAVIER = {"keyboard": [[{"text": "💼 Compte live"}, {"text": "🏆 FTMO"}], [{"text": "⚡ Démo"}, {"text": "🧩 Stratégies"}, {"text": "📊 Bilan"}]],
            "resize_keyboard": True, "is_persistent": True}
 NOUVEAU = "\n".join([
-    "🆕 *Bot mis à jour (v4.2) : seuls les 5/5 partent tout seuls*", "",
-    "🏆 FTMO et 💼 Live : le bot prend automatiquement les trades avec un accord 5/5, or et Nasdaq.",
-    "👇 Pour les autres, il t'envoie le trade et tu décides avec les boutons FTMO trade / Live trade.",
-    "⚡ Démo : toujours tout en automatique (compte joker)."])
+    "🆕 *Bot mis à jour (v4.3) : avancement vers ta cible*",
+    "🎯 Le bilan montre pour chaque compte le pourcentage atteint et ce qu'il reste.",
+    "Cibles : FTMO 11 000 $ · Démo 1 000 000 $ · Live 1 000 $."])
 
 
 def run_once(cfg, state):
