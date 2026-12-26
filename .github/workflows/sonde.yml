@@ -19,3 +19,4 @@ jobs:
           BROKERSOCKET_ACCOUNT_ID: ${{ secrets.BROKERSOCKET_ACCOUNT_ID }}
           FTMO_ACCOUNT_ID: ${{ secrets.FTMO_ACCOUNT_ID }}
           FTMO_API_KEY: ${{ secrets.FTMO_API_KEY }}
+          LIVE_ACCOUNT_ID: ${{ secrets.LIVE_ACCOUNT_ID }}
