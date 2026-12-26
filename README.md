@@ -193,5 +193,5 @@ Trois stratégies mécaniques, réglées dans le bloc `nasdaq` de `config.json` 
 - **volatilite** : écart d'un demi-range de la veille avec l'ouverture du jour ; SL à l'ouverture du jour ; sortie vers 22h.
 - **ouverture** : cassure du range 9h30-10h00 de New York ; SL de l'autre côté ; sortie vers 21h40.
 
-Lot : `lot_par_palier` par tranche de `palier_usd` (démo) ou `palier_ftmo_usd` (FTMO). Le vote /5 et la note de Claude /10 sont informatifs.
+Lot : `lot_par_palier` par tranche de `palier_usd` (démo) ou `palier_ftmo_usd` (FTMO). Sur FTMO, le lot baisse si la perte au SL dépasse `perte_max_signal_usd`. Le vote /5 et la note de Claude /10 sont informatifs.
 Sur FTMO, les limites du bloc `ftmo` comptent l'or et le Nasdaq ensemble. `"ftmo": false` ou `"actif": false` arrête les nouveaux trades (les positions ouvertes restent suivies). Commande : /nasdaq.
