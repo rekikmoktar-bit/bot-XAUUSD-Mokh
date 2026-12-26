@@ -1,0 +1,21 @@
+name: Sonde Nasdaq
+on:
+  push:
+    branches: [sonde-nasdaq]
+permissions:
+  contents: read
+jobs:
+  s:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12", cache: pip}
+      - run: pip install -q -r requirements.txt
+      - run: python sonde/s.py
+        env:
+          BROKERSOCKET_API_KEY: ${{ secrets.BROKERSOCKET_API_KEY }}
+          BROKERSOCKET_ACCOUNT_ID: ${{ secrets.BROKERSOCKET_ACCOUNT_ID }}
+          FTMO_ACCOUNT_ID: ${{ secrets.FTMO_ACCOUNT_ID }}
+          FTMO_API_KEY: ${{ secrets.FTMO_API_KEY }}
