@@ -55,6 +55,8 @@ jobs:
           BROKERSOCKET_ACCOUNT_ID: ${{ secrets.BROKERSOCKET_ACCOUNT_ID }}
           FTMO_ACCOUNT_ID: ${{ secrets.FTMO_ACCOUNT_ID }}                    # FTMO Challenge (compte séparé)
           FTMO_API_KEY: ${{ secrets.FTMO_API_KEY }}                          # facultatif
+          LIVE_ACCOUNT_ID: ${{ secrets.LIVE_ACCOUNT_ID }}                    # compte réel (éteint tant que tu ne l'actives pas dans Telegram)
+          LIVE_API_KEY: ${{ secrets.LIVE_API_KEY }}                          # facultatif
 
       - name: Enregistrer l'état
         run: |

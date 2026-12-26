@@ -52,6 +52,8 @@ from datetime import timedelta
 import numpy as np
 import pandas as pd
 
+import strategies
+
 # Utiliser les certificats de l'ordinateur (trousseau macOS) — évite CERTIFICATE_VERIFY_FAILED
 try:
     import truststore
@@ -256,8 +258,6 @@ def compute(df, cfg, htf_rule, cadre=None):
 
     x["structL"] = l.rolling(cfg["sl_lookback"]).min() - cfg["sl_buffer_atr"] * x["atr"]
     x["structS"] = h.rolling(cfg["sl_lookback"]).max() + cfg["sl_buffer_atr"] * x["atr"]
-    add_ob_signals(df, x, cfg)
-    add_ict_signals(df, x, cfg)
     add_cadre(df, x, cadre)
     add_trend_signals(df, x, cfg, tf)
     return x
@@ -347,7 +347,7 @@ def vote_passes(v, cfg):
 
 
 # Résultat moyen par trade selon le nombre de stratégies d'accord (toutes méthodes, XAUUSD 2021-2026, frais compris)
-VOTE_STATS = {0: -0.08, 1: -0.12, 2: -0.10, 3: -0.09, 4: -0.06, 5: 0.08}
+VOTE_STATS = {0: -0.09, 1: -0.09, 2: -0.09, 3: -0.11, 4: 0.03, 5: 0.19}  # Confluence 30m et Tendance 1h, 5 ans, frais compris
 VOTE_ICON = {5: "🟢 FORT", 4: "🟡 MOYEN", 3: "🟠 JUSTE"}
 
 
@@ -392,297 +392,6 @@ def add_trend_signals(df, x, cfg, tf):
     x["tendanceL"], x["tendanceS"] = (sig == 1) & (allow in ("both", "long")), (sig == -1) & (allow in ("both", "short"))
     x["tendanceStopL"], x["tendanceStopS"] = df["Close"] - k, df["Close"] + k
     x["tendanceScore"], x["tendanceChecks"], x["tendanceTrig"], x["tendanceZone"] = score, checks, trig, zone
-
-
-def add_ob_signals(df, x, cfg):
-    """Méthode Smart Money (order blocks), bougie par bougie, sans regarder le futur :
-    1. Structure : sommets/creux confirmés (fractales de `ob_swing` bougies de chaque côté).
-    2. Une clôture au-delà du dernier sommet (creux) = cassure de structure : BOS, ou CHoCH si elle inverse la tendance.
-    3. L'order block = la dernière bougie opposée (baissière pour un achat) avant l'impulsion qui a cassé la structure.
-       Il doit être compact (≤ `ob_max_height_atr` ATR) et l'impulsion forte (≥ `ob_min_impulse_atr` ATR).
-    4. Entrée au 1er retour du prix dans le bloc (bloc « frais »), sur une bougie de rejet qui clôture dans la
-       moitié favorable du bloc, au plus `ob_confirm_bars` bougies après le 1er contact.
-       Le bloc est annulé si une bougie clôture à travers, ou s'il est trop vieux (`ob_max_age` bougies).
-    5. SL derrière le bloc (+ `sl_buffer_atr` ATR). Points de confluence : tendance UT sup. (obligatoire par défaut),
-       FVG dans l'impulsion, retour d'au moins 50 % de l'impulsion (zone discount/premium de Fibonacci),
-       volume de l'impulsion au-dessus de la moyenne, EMA 50/200 dans le sens du trade."""
-    n = len(df)
-    O, H, L, C = (df[k].to_numpy(dtype=float) for k in ("Open", "High", "Low", "Close"))
-    atr = x["atr"].to_numpy(dtype=float)
-    vol = df["Volume"].fillna(0).to_numpy(dtype=float)
-    vol_sma = pd.Series(vol).rolling(cfg.get("volume_length", 20)).mean().to_numpy()
-    c1L, c1S = x["c1L"].to_numpy(dtype=bool), x["c1S"].to_numpy(dtype=bool)
-    emL = (x["emaM"] > x["emaS"]).to_numpy(dtype=bool)
-    emS = (x["emaM"] < x["emaS"]).to_numpy(dtype=bool)
-    k = int(cfg.get("ob_swing", 3))
-    max_age = int(cfg.get("ob_max_age", 60))
-    max_h = cfg.get("ob_max_height_atr", 1.5)
-    min_imp = cfg.get("ob_min_impulse_atr", 1.5)
-    confirm = int(cfg.get("ob_confirm_bars", 3))
-    need_htf = bool(cfg.get("ob_require_htf", True))
-    min_score = int(cfg.get("ob_min_score", 3))
-    buf = cfg["sl_buffer_atr"]
-
-    sigL, sigS = np.zeros(n, dtype=bool), np.zeros(n, dtype=bool)
-    stopL, stopS = np.full(n, np.nan), np.full(n, np.nan)
-    score = np.zeros(n, dtype=int)
-    checks = np.empty(n, dtype=object)
-    trig = np.array([""] * n, dtype=object)
-    zone_txt = np.array([""] * n, dtype=object)
-
-    sh = sl_ = None  # dernier sommet / creux confirmé : [prix, index, déjà cassé ?]
-    trend = 0
-    zones = []
-    for i in range(2 * k, n):
-        if np.isnan(atr[i]):
-            continue
-        p = i - k
-        if H[p] == H[p - k:p + k + 1].max():
-            sh = [H[p], p, False]
-        if L[p] == L[p - k:p + k + 1].min():
-            sl_ = [L[p], p, False]
-
-        # cassures de structure → nouveaux order blocks
-        for d, piv in ((1, sh), (-1, sl_)):
-            if piv is None or piv[2] or not ((C[i] > piv[0]) if d == 1 else (C[i] < piv[0])):
-                continue
-            piv[2] = True
-            choch = trend == -d
-            trend = d
-            seg = np.arange(piv[1], i + 1)
-            m = seg[np.argmin(L[seg])] if d == 1 else seg[np.argmax(H[seg])]
-            j = next((jj for jj in range(m, max(m - 6, -1), -1) if (C[jj] < O[jj] if d == 1 else C[jj] > O[jj])), None)
-            if j is None:
-                continue
-            top, bot = H[j], L[j]
-            if top - bot > max_h * atr[i] or top - bot <= 0:
-                continue
-            impulse = (C[i] - bot) if d == 1 else (top - C[i])
-            if impulse < min_imp * atr[i]:
-                continue
-            fvg = any((L[q] > H[q - 2]) if d == 1 else (H[q] < L[q - 2]) for q in range(j + 2, i + 1))
-            imp_vol = vol[j + 1:i + 1].mean() if i > j else 0.0
-            vol_ok = bool(np.isnan(vol_sma[i]) or vol_sma[i] <= 0 or imp_vol > vol_sma[i])
-            zones = [z for z in zones if z["dir"] != d][-2:] + [z for z in zones if z["dir"] == d][-2:]
-            zones.append(dict(dir=d, top=top, bot=bot, born=i, j=j, choch=choch, fvg=fvg, vol_ok=vol_ok, touch=None))
-
-        # retour dans les order blocks existants
-        keep = []
-        for z in zones:
-            if z["born"] >= i:
-                keep.append(z)
-                continue
-            d, top, bot = z["dir"], z["top"], z["bot"]
-            if i - z["born"] > max_age:
-                continue
-            if (C[i] < bot) if d == 1 else (C[i] > top):
-                continue  # clôture à travers le bloc : annulé
-            touched = (L[i] <= top) if d == 1 else (H[i] >= bot)
-            if touched and z["touch"] is None:
-                z["touch"] = i
-            if z["touch"] is not None and i - z["touch"] > confirm:
-                continue  # pas de réaction : bloc consommé
-            mid = (top + bot) / 2
-            reject = (C[i] > O[i] and C[i] >= mid) if d == 1 else (C[i] < O[i] and C[i] <= mid)
-            if z["touch"] is not None and reject and not (sigL[i] or sigS[i]):
-                if d == 1:
-                    leg = H[z["j"]:i].max()
-                    retr = (leg - L[i]) / (leg - bot) if leg > bot else 0.0
-                else:
-                    leg = L[z["j"]:i].min()
-                    retr = (H[i] - leg) / (top - leg) if top > leg else 0.0
-                htf = bool(c1L[i] if d == 1 else c1S[i])
-                ck = [htf, bool(z["fvg"]), bool(retr >= 0.5), bool(z["vol_ok"]), bool(emL[i] if d == 1 else emS[i])]
-                sc = int(sum(ck))
-                if (htf or not need_htf) and sc >= min_score:
-                    if d == 1:
-                        sigL[i], stopL[i] = True, bot - buf * atr[i]
-                    else:
-                        sigS[i], stopS[i] = True, top + buf * atr[i]
-                    score[i], checks[i] = sc, ck
-                    trig[i] = f"Order block {'CHoCH' if z['choch'] else 'BOS'}"
-                    zone_txt[i] = (f"Order block {px(bot)} – {px(top)} (bougie du {hhmm(df.index[z['j']])}), "
-                                   f"retour de {retr * 100:.0f} % de l'impulsion"
-                                   + (", FVG laissé par l'impulsion" if z["fvg"] else ", sans FVG"))
-                    continue  # un seul trade par bloc
-            keep.append(z)
-        zones = keep
-
-    x["obL"], x["obS"] = sigL, sigS
-    x["obStopL"], x["obStopS"] = stopL, stopS
-    x["obScore"], x["obChecks"], x["obTrig"], x["obZone"] = score, checks, trig, zone_txt
-
-
-def add_ict_signals(df, x, cfg):
-    """Méthode ICT (Inner Circle Trader), bougie par bougie, sans regarder le futur :
-    1. Liquidité : plus haut / plus bas de la veille (PDH/PDL), haut / bas du range Asie (20:00-00:00 New York)
-       et derniers sommets / creux confirmés (fractales de `ict_swing` bougies).
-    2. Prise de liquidité (sweep) : une mèche dépasse le niveau mais la bougie clôture de l'autre côté.
-    3. Changement de structure (MSS) : dans les `ict_mss_bars` bougies qui suivent, une clôture casse le dernier
-       creux (sommet) confirmé avant le sweep, avec un déplacement qui laisse un FVG (obligatoire).
-    4. Entrée au 1er retour dans ce FVG, sur une bougie qui clôture dans le sens du trade (au plus
-       `ict_confirm_bars` bougies après le 1er contact), au plus `ict_max_age` bougies après le MSS. Annulé si une bougie clôture à travers le FVG ou dépasse l'extrême du sweep.
-    5. SL derrière l'extrême du sweep (+ `sl_buffer_atr` ATR).
-    Points de confluence : killzone (Londres 02:00-05:00 ou New York 07:00-11:00, heure de New York ; obligatoire
-    par défaut), liquidité majeure (PDH/PDL/Asie plutôt qu'un simple sommet), zone OTE / premium-discount
-    (retour d'au moins 50 % de la jambe de déplacement), tendance UT sup., déplacement fort (≥ `ict_disp_atr` ATR)."""
-    n = len(df)
-    O, H, L, C = (df[k].to_numpy(dtype=float) for k in ("Open", "High", "Low", "Close"))
-    atr = x["atr"].to_numpy(dtype=float)
-    c1L, c1S = x["c1L"].to_numpy(dtype=bool), x["c1S"].to_numpy(dtype=bool)
-    ny = df.index.tz_convert(NY)
-    mins = np.asarray(ny.hour * 60 + ny.minute)
-    days = ny_day(df.index)
-    k = int(cfg.get("ict_swing", 3))
-    mss_bars = int(cfg.get("ict_mss_bars", 20))
-    max_age = int(cfg.get("ict_max_age", 30))
-    disp_atr = cfg.get("ict_disp_atr", 2.0)
-    min_score = int(cfg.get("ict_min_score", 3))
-    need_kz = bool(cfg.get("ict_require_killzone", True))
-    confirm_bars = int(cfg.get("ict_confirm_bars", 3))
-    kzs = [(hm(a), hm(b), nm) for a, b, nm in cfg.get(
-        "ict_killzones_ny", [["02:00", "05:00", "Londres"], ["07:00", "11:00", "New York"]])]
-    buf = cfg["sl_buffer_atr"]
-
-    def killzone(i):
-        return next((nm for a, b, nm in kzs if a <= mins[i] < b), None)
-
-    sigL, sigS = np.zeros(n, dtype=bool), np.zeros(n, dtype=bool)
-    stopL, stopS = np.full(n, np.nan), np.full(n, np.nan)
-    score = np.zeros(n, dtype=int)
-    checks = np.empty(n, dtype=object)
-    trig = np.array([""] * n, dtype=object)
-    zone_txt = np.array([""] * n, dtype=object)
-
-    # niveaux de liquidité : [prix, nom, majeur ?, déjà pris ?]
-    highs, lows = [], []
-    swing_hi, swing_lo = [], []          # sommets / creux confirmés : (prix, index)
-    cur_day, d_hi, d_lo = None, -np.inf, np.inf
-    asia_hi, asia_lo, in_asia = -np.inf, np.inf, False
-    sweeps, setups = [], []
-
-    for i in range(2 * k, n):
-        # ── nouvelle journée : la veille devient PDH / PDL
-        if days[i] != cur_day:
-            if cur_day is not None and np.isfinite(d_hi):
-                highs = [lv for lv in highs if lv[1] not in ("PDH",)] + [[d_hi, "PDH", True, False]]
-                lows = [lv for lv in lows if lv[1] not in ("PDL",)] + [[d_lo, "PDL", True, False]]
-            cur_day, d_hi, d_lo = days[i], -np.inf, np.inf
-        # ── range Asie (20:00-00:00 New York) : publié à sa clôture
-        asia_now = mins[i] >= 20 * 60
-        if asia_now:
-            if not in_asia:
-                asia_hi, asia_lo = -np.inf, np.inf
-            asia_hi, asia_lo = max(asia_hi, H[i]), min(asia_lo, L[i])
-        elif in_asia and np.isfinite(asia_hi):
-            highs = [lv for lv in highs if lv[1] != "haut Asie"] + [[asia_hi, "haut Asie", True, False]]
-            lows = [lv for lv in lows if lv[1] != "bas Asie"] + [[asia_lo, "bas Asie", True, False]]
-        in_asia = asia_now
-
-        # ── structure : sommets / creux confirmés k bougies plus tard
-        p = i - k
-        if H[p] == H[p - k:p + k + 1].max():
-            swing_hi = (swing_hi + [(H[p], p)])[-6:]
-            highs = [lv for lv in highs if lv[2] or not lv[3]][-12:] + [[H[p], "sommet récent", False, False]]
-        if L[p] == L[p - k:p + k + 1].min():
-            swing_lo = (swing_lo + [(L[p], p)])[-6:]
-            lows = [lv for lv in lows if lv[2] or not lv[3]][-12:] + [[L[p], "creux récent", False, False]]
-
-        if np.isnan(atr[i]):
-            d_hi, d_lo = max(d_hi, H[i]), min(d_lo, L[i])
-            continue
-
-        # ── 1) prise de liquidité : mèche au-delà, clôture en dedans
-        for d, levels in ((-1, highs), (1, lows)):
-            hit = [lv for lv in levels if not lv[3] and
-                   ((H[i] > lv[0] and C[i] < lv[0]) if d == -1 else (L[i] < lv[0] and C[i] > lv[0]))]
-            for lv in levels:
-                if not lv[3] and ((H[i] > lv[0]) if d == -1 else (L[i] < lv[0])):
-                    lv[3] = True  # niveau dépassé : sa liquidité est prise (sweep ou vraie cassure)
-            if hit:
-                best = max(hit, key=lambda lv: (lv[2], abs(lv[0] - C[i])))
-                ref = [sp for sp in (swing_lo if d == -1 else swing_hi) if sp[1] < i]
-                if ref:
-                    sweeps = [sw for sw in sweeps if sw["dir"] != d] + [dict(
-                        dir=d, at=i, ext=H[i] if d == -1 else L[i], name=best[1], major=best[2],
-                        mss_level=ref[-1][0])]
-
-        # ── 2) changement de structure (MSS) avec déplacement + FVG
-        keep = []
-        for sw in sweeps:
-            d = sw["dir"]
-            if i - sw["at"] > mss_bars:
-                continue
-            if (H[i] > sw["ext"]) if d == -1 else (L[i] < sw["ext"]):
-                continue  # l'extrême du sweep est dépassé : ce n'était pas un sweep
-            if i > sw["at"] and ((C[i] < sw["mss_level"]) if d == -1 else (C[i] > sw["mss_level"])):
-                fvg = None
-                for q in range(i, sw["at"] + 1, -1):
-                    if d == -1 and H[q] < L[q - 2]:
-                        fvg = (H[q], L[q - 2])
-                        break
-                    if d == 1 and L[q] > H[q - 2]:
-                        fvg = (H[q - 2], L[q])
-                        break
-                leg_end = L[sw["at"]:i + 1].min() if d == -1 else H[sw["at"]:i + 1].max()
-                disp = abs(sw["ext"] - leg_end)
-                if fvg is not None:
-                    setups = [st for st in setups if st["dir"] != d] + [dict(
-                        sw, born=i, bot=fvg[0], top=fvg[1], leg_end=leg_end, strong=disp >= disp_atr * atr[i])]
-                continue  # MSS fait (avec ou sans FVG) : ce sweep est consommé
-            keep.append(sw)
-        sweeps = keep
-
-        # ── 3) entrée au 1er retour dans le FVG
-        keep = []
-        for st in setups:
-            d, bot, top = st["dir"], st["bot"], st["top"]
-            if st["born"] >= i:
-                keep.append(st)
-                continue
-            if i - st["born"] > max_age:
-                continue
-            if (C[i] > top or H[i] > st["ext"]) if d == -1 else (C[i] < bot or L[i] < st["ext"]):
-                continue  # FVG traversé ou sweep invalidé
-            if d == -1:
-                st["leg_end"] = min(st["leg_end"], L[i])
-                touched, confirm = H[i] >= bot, C[i] < O[i] and C[i] <= top
-                retr = (H[i] - st["leg_end"]) / (st["ext"] - st["leg_end"]) if st["ext"] > st["leg_end"] else 0.0
-            else:
-                st["leg_end"] = max(st["leg_end"], H[i])
-                touched, confirm = L[i] <= top, C[i] > O[i] and C[i] >= bot
-                retr = (st["leg_end"] - L[i]) / (st["leg_end"] - st["ext"]) if st["leg_end"] > st["ext"] else 0.0
-            if touched and st.get("touch") is None:
-                st["touch"] = i
-            if st.get("touch") is None:
-                keep.append(st)
-                continue
-            if i - st["touch"] > confirm_bars:
-                continue  # pas de réaction après le 1er retour : setup consommé
-            if not confirm or sigL[i] or sigS[i]:
-                keep.append(st)
-                continue
-            kz = killzone(i)
-            htf = bool(c1L[i] if d == 1 else c1S[i])
-            ck = [kz is not None, bool(st["major"]), bool(retr >= 0.5), htf, bool(st["strong"])]
-            sc = int(sum(ck))
-            if (kz or not need_kz) and sc >= min_score:
-                if d == 1:
-                    sigL[i], stopL[i] = True, st["ext"] - buf * atr[i]
-                else:
-                    sigS[i], stopS[i] = True, st["ext"] + buf * atr[i]
-                score[i], checks[i] = sc, ck
-                trig[i] = f"ICT sweep {st['name']} + MSS + FVG"
-                zone_txt[i] = (f"Liquidité prise : {st['name']} {px(st['ext'])} (mèche du "
-                               f"{hhmm(df.index[st['at']])}), MSS au {hhmm(df.index[st['born']])}, "
-                               f"FVG {px(bot)} – {px(top)}, retour de {retr * 100:.0f} % de la jambe"
-                               + (f", killzone {kz}" if kz else ", hors killzone"))
-        setups = keep
-        d_hi, d_lo = max(d_hi, H[i]), min(d_lo, L[i])
-
-    x["ictL"], x["ictS"] = sigL, sigS
-    x["ictStopL"], x["ictStopS"] = stopL, stopS
-    x["ictScore"], x["ictChecks"], x["ictTrig"], x["ictZone"] = score, checks, trig, zone_txt
 
 
 # ───────────────────────────── trade simulation (same rules as the indicator) ─────────────────────────────
@@ -732,7 +441,7 @@ def manage_bar(t, hi, lo, ts, cfg):
     return events, closed
 
 
-ZONE_METHODS = ("ob", "ict", "tendance")
+ZONE_METHODS = ("tendance",)
 
 
 def signal_of(row, method):
@@ -817,16 +526,16 @@ def is_night(cfg_or_none=None, now=None):
     return (a <= m < b) if a <= b else (m >= a or m < b)
 
 
-def send(text, buttons=None):
+def send(text, buttons=None, silencieux=False):
     token = (os.getenv("TELEGRAM_TOKEN") or "").strip()
     chat = (os.getenv("TELEGRAM_CHAT_ID") or "").strip()
     if not (token and chat):
         print("----- (mode test : TELEGRAM_TOKEN / TELEGRAM_CHAT_ID non définis) -----\n" + text + "\n"
-              + (" | ".join(b["text"] for row in buttons["inline_keyboard"] for b in row) + "\n" if buttons else ""))
+              + (" | ".join(b["text"] for row in buttons.get("inline_keyboard") or buttons["keyboard"] for b in row) + "\n" if buttons else ""))
         return
     url = f"https://api.telegram.org/bot{token}/sendMessage"
     # 1er essai avec mise en forme ; si Telegram la refuse, renvoi en texte simple
-    quiet = {"disable_notification": "true"} if is_night() else {}  # la nuit : sans sonnerie
+    quiet = {"disable_notification": "true"} if silencieux or is_night() else {}  # la nuit : sans sonnerie
     if buttons:
         quiet["reply_markup"] = json.dumps(buttons)  # boutons sous le message (No trade / 1 position / 3 positions)
     for payload in ({"chat_id": chat, "text": text, "parse_mode": "Markdown", **quiet},
@@ -866,13 +575,14 @@ PRIS_TXT = {0: "no trade", 1: "1 position", 3: "3 positions"}
 
 def pris_keyboard(tid, choice=None, exec_btn=True):
     """Boutons sous un trade ; le choix déjà fait est coché ✅ (tu peux encore changer d'avis).
-    Compte démo activé : 2e ligne « ⚡ Exécuter sur démo » (exécution immédiate), cochée une fois exécuté."""
+    Une ligne par compte relié (🏆 FTMO, 💼 Compte live, ⚡ Démo) : exécution immédiate, cochée une fois faite."""
     rows = [[{"text": ("✅ " if n == choice else "") + PRIS_LABEL[n], "callback_data": f"p|{n}|{tid}"} for n in PRIS_LABEL]]
     cfg = DEMO["cfg"]
-    if exec_btn and cfg and demo_on(cfg) and demo_cfg(cfg)["bouton_execution"]:
-        rows.append([{"text": "✅ Exécuté sur démo" if demo_done(tid) else "⚡ Exécuter sur démo", "callback_data": f"x|{tid}"}])
-    if exec_btn and cfg and ftmo_on(cfg) and ftmo_cfg(cfg)["bouton_execution"]:
-        rows.append([{"text": "✅ Exécuté sur FTMO" if ftmo_done(tid) else "🏆 Exécuter sur FTMO", "callback_data": f"f|{tid}"}])
+    if exec_btn and cfg:
+        for c, m in COMPTES.items():
+            if compte_on(cfg, c) and cconf(cfg, c)["bouton"]:
+                rows.append([{"text": f"✅ Exécuté : {m['nom']}" if fait(c, tid) else f"{m['icone']} {'Compte live' if c == 'live' else 'Exécuter sur ' + m['nom']}",
+                              "callback_data": f"{m['bouton']}|{tid}"}])
     return {"inline_keyboard": rows}
 
 
@@ -931,869 +641,756 @@ def record_pris(state, cfg, tid, n, msg):
         print(f"Trade {tid} : {PRIS_LABEL[n]}")
 
 
-# ───────────────────────────── compte démo PU Prime : exécution des trades (Brokersocket) ─────────────────────────────
-# Tout est réglé dans le bloc "demo" de config.json ; les autres réglages du bot ne changent pas.
-#   • exécution automatique : les trades « À PRENDRE » (9-10/10) sont passés tout seuls sur le compte démo ;
-#   • bouton « ⚡ Exécuter sur démo » sous chaque trade : exécution immédiate, quel que soit le niveau du trade.
-# Le compte MT5 démo PU Prime est relié à Brokersocket (service cloud : le bot tourne sur GitHub, sans Windows ni MT5 ouvert).
-# Secrets GitHub : BROKERSOCKET_API_KEY (clé API) et BROKERSOCKET_ACCOUNT_ID (identifiant du compte dans Brokersocket).
-# Garde-fou : le bot refuse de passer un ordre si le compte n'est pas un compte DÉMO.
-DEMO_DEFAULTS = {
-    "actif": False,                     # interrupteur général (true quand les secrets Brokersocket sont en place)
-    "execution_auto": True,             # exécuter tout seul les trades des niveaux ci-dessous
-    "auto_niveaux": ["PRENDRE"],        # PRENDRE = 9-10/10 ; ajouter "PRESQUE" pour 8/10
-    "auto_votes": 5,                    # exécute aussi tout trade avec au moins ce nombre de stratégies d'accord (6 = jamais)
-    "bouton_execution": True,           # bouton ⚡ sous chaque trade envoyé
-    "positions": 3,                     # 1 (TP1), 3 (TP1, TP2, TP3) ou 4 (+ une 4e vers TP4)
-    "tp4_r": 4.0,                       # objectif de la 4e position ; au TP3 son SL monte au TP2
-    "perte_max_usd_par_palier": 100.0,  # refus si la perte au SL dépasse ce montant par palier de solde (0 = sans limite)
-    "lot_par_palier": 0.01,             # lot de CHAQUE position : 0,01 par tranche de solde (100 000 $ → 0,50)
-    "palier_usd": 2000,                 # le lot monte et descend avec le solde
-    "max_lots_par_position": 10.0,
-    "symbole": "XAUUSD",                # si le symbole n'existe pas (ex. XAUUSD.s), le bot cherche XAUUSD* tout seul
+# ───────────────────────────── comptes : démo, FTMO, live (Brokersocket) ─────────────────────────────
+# Chaque compte MT5 est relié à Brokersocket (service cloud : le bot tourne sur GitHub, sans Windows ni MT5 ouvert).
+# Secrets GitHub : BROKERSOCKET_API_KEY + BROKERSOCKET_ACCOUNT_ID (démo), FTMO_ACCOUNT_ID (FTMO), LIVE_ACCOUNT_ID (argent réel).
+# FTMO_API_KEY et LIVE_API_KEY ne servent que si le compte est dans un autre espace Brokersocket (autre clé).
+# Réglages : bloc "comptes" de config.json. Le risque de chaque stratégie y est donné par signal, toutes positions comprises :
+#   - "usd" : en dollars (FTMO) ;  - "pct" : en % du solde (démo, live). Une stratégie absente n'est jamais prise sur ce compte.
+# Le lot est calculé à chaque trade : risque ÷ perte de 0,01 lot jusqu'au SL. Si même le plus petit lot risque trop, le trade est refusé.
+# Garde-fous : la démo refuse un compte réel, FTMO refuse un compte non FTMO, et le live ne passe AUCUN ordre tant que
+# tu ne l'as pas activé toi-même dans Telegram (💼 Compte live).
+COMPTES = {
+    "ftmo": dict(nom="FTMO", titre="🏆 *FTMO*", tag="FT", bouton="f", icone="🏆", env=("FTMO_ACCOUNT_ID", "FTMO_API_KEY")),
+    "live": dict(nom="Compte live", titre="💼 *Compte live*", tag="LV", bouton="v", icone="💼", env=("LIVE_ACCOUNT_ID", "LIVE_API_KEY")),
+    "demo": dict(nom="Démo", titre="⚡ *Démo*", tag="XB", bouton="x", icone="⚡", env=("BROKERSOCKET_ACCOUNT_ID", "")),
+}
+COMPTE_COMMUN = {
+    "actif": False, "auto": True, "auto_votes": 5, "auto_niveaux": [], "bouton": True, "unite": "pct", "risques": {},
+    "positions": 4, "tp4_r": 4.0,       # or 5/5 : de 1 à 4 positions (TP1 à TP4), autant que le risque le permet
     "ecart_max_r": 0.5,                 # refus si le prix est déjà parti de plus de 0,5R vers le TP1
     "age_max_minutes": 240,             # bouton refusé si le trade a plus de 4 h
-    "suivre_sl_du_bot": True,           # break-even après TP1, SL au TP1 après TP2 (comme le suivi du bot)
-    "fermer_a_la_fin_du_bot": True,     # quand le bot clôt le trade (SL / TP3), les positions encore ouvertes sont fermées
-    "ecoute_secondes": 180,             # après chaque passage, le bot écoute Telegram ce temps-là : bouton exécuté en quelques secondes
+    "lots_max": {"or": 10.0, "nas": 100.0},
 }
-DEMO = {"cfg": None, "state": None}  # contexte du passage en cours (rempli par demo_context)
-
-
-def cfg_now():
-    return DEMO["cfg"] or json.load(open(CONFIG_FILE))
-
-
-def demo_cfg(cfg):
-    return {**DEMO_DEFAULTS, **(cfg.get("demo") or {})}
-
-
-def demo_on(cfg):
-    d = demo_cfg(cfg)
-    return bool(d["actif"] and os.getenv("BROKERSOCKET_API_KEY") and os.getenv("BROKERSOCKET_ACCOUNT_ID"))
-
-
-def demo_context(cfg, state):
-    DEMO["cfg"], DEMO["state"] = cfg, state
-    state.setdefault("demo", {}).setdefault("trades", {})
-
-
-def demo_done(tid):
-    return bool(DEMO["state"] and tid in DEMO["state"].get("demo", {}).get("trades", {}))
+FRAIS = {"or": 0.40, "nas": 1.5}        # spread compté dans le calcul du risque (au minimum)
+DEMO = {"cfg": None, "state": None}     # contexte du passage en cours (rempli par contexte)
+EN_COURS = {"c": "demo"}                # compte visé par les appels Brokersocket
 
 
 class DemoError(Exception):
     pass
 
 
-def bs_call(method, path, body=None, key=None, timeout=40):
-    """Appel REST Brokersocket (compte MT5 dans le cloud). `key` = clé d'idempotence : le même ordre ne part jamais deux fois."""
-    acc = os.getenv("BROKERSOCKET_ACCOUNT_ID", "").strip()
-    headers = {"Authorization": "Bearer " + os.getenv("BROKERSOCKET_API_KEY", "").strip(),
-               "Content-Type": "application/json", "Accept": "application/json", "User-Agent": "bot-xauusd"}
-    if key:
-        headers["Idempotency-Key"] = key
-    req = urllib.request.Request(f"https://api.brokersocket.com/v1/accounts/{acc}{path}", method=method,
-                                 data=json.dumps(body).encode() if body is not None else None, headers=headers)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            txt = r.read().decode()
-            return json.loads(txt) if txt else None
-    except urllib.error.HTTPError as e:
-        msg = e.read().decode(errors="ignore")[:300]
-        try:
-            j = json.loads(msg)
-            msg = f"{j.get('error', '')} {j.get('message', '')}".strip() or msg
-        except Exception:  # noqa: BLE001
-            pass
-        raise DemoError(f"Brokersocket {e.code} : {msg}") from None
-    except Exception as e:  # noqa: BLE001
-        raise DemoError(f"Brokersocket injoignable ({e})") from None
+def cfg_now():
+    return DEMO["cfg"] or json.load(open(CONFIG_FILE))
 
 
-def _positions():
-    return [dict(id=str(p["ticket"]), symbol=p.get("symbol"), type=str(p.get("type", "")).upper(), volume=p.get("volume"),
-                 openPrice=p.get("price_open"), stopLoss=p.get("sl"), takeProfit=p.get("tp"), comment=p.get("comment", ""),
-                 profit=p.get("profit") or 0) for p in (bs_call("GET", "/positions") or [])]
+def contexte(cfg, state):
+    DEMO["cfg"], DEMO["state"] = cfg, state
+    for c in COMPTES:
+        cstate(state, c)
 
 
-def mapi(cfg, method, path, body=None, timeout=40):
-    """Les quelques opérations dont le bot a besoin, traduites vers l'API Brokersocket."""
-    if path == "/account-information":
-        a = bs_call("GET", "") or {}
-        return dict(type=a.get("trade_mode", ""), server=a.get("server", ""), broker=a.get("company", ""),
-                    balance=a.get("balance", 0), equity=a.get("equity", 0))
-    if path == "/positions":
-        return _positions()
-    if path == "/symbols":
-        return [x.get("name") or x.get("symbol") if isinstance(x, dict) else x for x in (bs_call("GET", "/symbols") or [])]
-    if path.endswith("/specification"):
-        x = bs_call("GET", path[: -len("/specification")]) or {}
-        return dict(contractSize=x.get("contract_size"), volumeStep=x.get("volume_step"), minVolume=x.get("volume_min"),
-                    maxVolume=x.get("volume_max"), digits=x.get("digits"))
-    if path.endswith("/current-price"):
-        return bs_call("GET", path[: -len("/current-price")] + "/tick")
-    kind = body["actionType"]
-    if kind.startswith("ORDER_TYPE_"):
-        res = bs_call("POST", "/orders", dict(symbol=body["symbol"], type=kind.rsplit("_", 1)[1].lower(), volume=body["volume"],
-                                              sl=body["stopLoss"], tp=body["takeProfit"], comment=body["comment"]),
-                      key=body["comment"].replace(" ", "-").replace("/", "-"))
-    elif kind == "POSITION_MODIFY":
-        res = bs_call("PATCH", f"/positions/{body['positionId']}", dict(sl=body["stopLoss"], tp=body["takeProfit"]),
-                      key=f"sl-{body['positionId']}-{body['stopLoss']}")
-    else:  # POSITION_CLOSE_ID
-        vol = next((p["volume"] for p in _positions() if p["id"] == str(body["positionId"])), None)
-        if vol is None:
-            raise DemoError("position déjà fermée")
-        res = bs_call("POST", f"/positions/{body['positionId']}/close", dict(volume=vol), key=f"close-{body['positionId']}")
-    res = res or {}
-    result = res.get("result") or {}
-    if res.get("state") not in ("completed", "placed", "partial"):
-        return dict(stringCode=str(res.get("state", "?")), message=res.get("message", ""))
-    return dict(stringCode="TRADE_RETCODE_DONE", positionId=result.get("position") or result.get("order"))
+def cstate(state, c):
+    s = state.setdefault(c, {})
+    s.setdefault("trades", {})
+    return s
 
 
-def demo_account(cfg):
-    """Infos du compte ; refuse tout compte qui n'est pas un compte DÉMO."""
-    info = mapi(cfg, "GET", "/account-information") or {}
-    kind = str(info.get("type", "")).upper()
-    server = str(info.get("server", ""))
-    if "DEMO" not in kind and not (not kind and "demo" in server.lower()):
-        raise DemoError(f"compte non démo ({kind or 'type inconnu'}, serveur {server or '?'}) : AUCUN ordre passé")
-    return info
+def cconf(cfg, c):
+    return {**COMPTE_COMMUN, **((cfg.get("comptes") or {}).get(c) or {})}
 
 
-def demo_symbol(cfg, state):
-    """Symbole de l'or chez le broker (XAUUSD, XAUUSD.s…) et sa fiche (taille de contrat, pas de lot, décimales)."""
-    d = demo_cfg(cfg)
-    cache = state.setdefault("demo", {}).get("symbole")
-    for sym in [s for s in (cache, d["symbole"]) if s]:
-        try:
-            spec = mapi(cfg, "GET", f"/symbols/{urllib.parse.quote(sym)}/specification")
-            if spec:
-                state["demo"]["symbole"] = sym
-                return sym, spec
-        except DemoError:
-            pass
-    names = mapi(cfg, "GET", "/symbols") or []
-    found = sorted((s for s in names if str(s).upper().startswith("XAUUSD")), key=len)
-    if not found:
-        raise DemoError(f"symbole {d['symbole']} introuvable chez le broker")
-    sym = found[0]
-    spec = mapi(cfg, "GET", f"/symbols/{urllib.parse.quote(sym)}/specification")
-    state["demo"]["symbole"] = sym
-    return sym, spec
+def ids_compte(c):
+    """(clé API, identifiant Brokersocket) du compte."""
+    acc, cle = COMPTES[c]["env"]
+    return ((os.getenv(cle, "").strip() if cle else "") or os.getenv("BROKERSOCKET_API_KEY", "").strip(), os.getenv(acc, "").strip())
 
 
-def demo_trade(cfg, body):
-    res = mapi(cfg, "POST", "/trade", body) or {}
-    if res.get("stringCode") not in ("TRADE_RETCODE_DONE", "TRADE_RETCODE_PLACED", "TRADE_RETCODE_DONE_PARTIAL"):
-        raise DemoError(f"{res.get('stringCode', '?')} {res.get('message', '')}".strip())
-    return res
+def compte_on(cfg, c):
+    """Compte relié (secrets en place). Deux comptes ne peuvent jamais partager le même identifiant."""
+    cle, acc = ids_compte(c)
+    return bool(cconf(cfg, c)["actif"] and cle and acc and all(acc != ids_compte(o)[1] for o in COMPTES if o != c))
 
 
-def demo_execute(cfg, state, tid, mode):
-    """Passe le trade `tid` sur le compte démo : 1, 3 ou 4 positions au marché, avec SL et TP du bot.
-    Retourne le message Telegram (succès ou refus)."""
-    d = demo_cfg(cfg)
-    if tid.startswith("TEST"):
-        return "🧪 " + demo_status(cfg, state) + "\n\n✅ Bouton démo OK : test, aucun ordre passé."
-    name = tid.split("|")
-    ref = f"{name[0]} · {METHOD_LABEL.get(name[1], 'Confluence Pro') if len(name) == 3 else 'Confluence Pro'} du {hhmm(pd.Timestamp(name[-1]))}"
-    if not demo_on(cfg):
-        return "⚠️ Compte démo non configuré : mets `\"actif\": true` dans le bloc `demo` de config.json et ajoute les secrets BROKERSOCKET_API_KEY et BROKERSOCKET_ACCOUNT_ID."
-    trades = state.setdefault("demo", {}).setdefault("trades", {})
-    if tid in trades:
-        return f"ℹ️ Trade {ref} déjà exécuté sur le compte démo."
-    st = state.get("suivis", {}).get(tid)
-    if not st:
-        return f"🚫 Trade {ref} terminé ou introuvable : rien n'est exécuté."
-    t = _trade_from_json(st["trade"])
-    if t["hit1"]:
-        return f"🚫 Trade {ref} : TP1 déjà touché, trop tard pour entrer."
-    if pd.Timestamp.now(tz="UTC") - t["opened"] > pd.Timedelta(minutes=d["age_max_minutes"]):
-        return f"🚫 Trade {ref} : signal de plus de {d['age_max_minutes'] // 60} h, trop vieux pour entrer."
-    try:
-        info = demo_account(cfg)
-        sym, spec = demo_symbol(cfg, state)
-        q = mapi(cfg, "GET", f"/symbols/{urllib.parse.quote(sym)}/current-price") or {}
-        lng = t["dir"] == 1
-        price = float(q["ask"] if lng else q["bid"])
-        sl = t["stop"]
-        dist = (price - sl) * t["dir"]
-        if dist <= 0:
-            return f"🚫 Trade {ref} : le prix ({px(price)}) est déjà au-delà du SL ({pxr(sl)}). Rien n'est exécuté."
-        if (t["tp1"] - price) * t["dir"] <= 0 or (price - t["entry"]) * t["dir"] > d["ecart_max_r"] * t["risk"]:
-            return (f"🚫 Trade {ref} : le prix ({px(price)}) est déjà parti de plus de {d['ecart_max_r']:g}R vers le TP1 "
-                    "(gain:risque trop faible). Rien n'est exécuté.")
-        n = 4 if int(d["positions"]) >= 4 else 3 if int(d["positions"]) == 3 else 1
-        contract = float(spec.get("contractSize") or cfg.get("oz_per_lot", 100))
-        step = float(spec.get("volumeStep") or 0.01)
-        vmin = float(spec.get("minVolume") or step)
-        vmax = min(float(spec.get("maxVolume") or 100), float(d["max_lots_par_position"]))
-        digits = int(spec.get("digits") or 2)
-        balance = float(info.get("balance", 0))
-        paliers = np.floor(balance / float(d["palier_usd"]) + 1e-9)
-        lots = min(vmax, np.floor(paliers * float(d["lot_par_palier"]) / step + 1e-9) * step)
-        lots = round(float(lots), 4)
-        if lots < vmin - 1e-9:
-            return f"🚫 Trade {ref} : solde démo {balance:.0f} $ trop petit pour {vmin:g} lot."
-        cap = float(d["perte_max_usd_par_palier"])
-        loss = n * (dist + 0.40) * contract * float(d["lot_par_palier"])  # perte au SL pour un palier, spread compris
-        if cap > 0 and loss > cap:
-            return (f"🚫 Trade {ref} : SL trop loin pour {n} positions ({loss:.0f} $ de perte par palier, "
-                    f"maximum {cap:.0f} $). Rien n'est exécuté.")
-        tag = f"XB{zlib.crc32(tid.encode()):08x}"
-        if any(tag in str(p.get("comment", "")) for p in (mapi(cfg, "GET", "/positions") or [])):
-            return f"ℹ️ Trade {ref} déjà ouvert sur le compte démo."
-        tps = [t["tp1"], t["tp2"], t["tp3"] if t.get("has_tp3", True) else t["tp2"],
-               t["entry"] + t["dir"] * float(d["tp4_r"]) * t["risk"]][:n]
-        pos = []
-        for k, tp in enumerate(tps):
-            res = demo_trade(cfg, {"actionType": "ORDER_TYPE_BUY" if lng else "ORDER_TYPE_SELL", "symbol": sym, "volume": lots,
-                                   "stopLoss": round(sl, digits), "takeProfit": round(tp, digits),
-                                   "comment": f"{tag} {k + 1}/{n}"})
-            pos.append(dict(id=str(res.get("positionId") or res.get("orderId") or ""), tp=round(tp, digits)))
-            if k == 3:
-                pos[-1]["sl_apres_tp3"] = round(t["tp2"], digits)
-    except DemoError as e:
-        if "pos" in locals() and pos:
-            trades[tid] = dict(mode=mode, t=pd.Timestamp.now(tz="UTC").isoformat(), dir=t["dir"], lots=lots,
-                               price=price, sym=sym, positions=pos, digits=digits, sl=round(sl, digits))
-        done = f" ({len(pos)} position(s) passée(s) avant l'erreur)" if "pos" in locals() and pos else ""
-        return f"⚠️ Exécution démo impossible pour {ref} : {e}{done}"
-    trades[tid] = dict(mode=mode, t=pd.Timestamp.now(tz="UTC").isoformat(), dir=t["dir"], lots=lots, price=price, sym=sym,
-                       positions=pos, digits=digits, sl=round(sl, digits))
-    how = "automatique" if mode == "auto" else "depuis le bouton"
-    return "\n".join([
-        f"⚡ *Exécuté sur le compte démo* · {how}",
-        f"{'🟢 BUY' if lng else '🔴 SELL'} {sym} · {n} × {lots:g} lot à {px(price)}",
-        f"✋ SL : {pxr(sl)} · 🎯 TP : " + " / ".join(pxr(p["tp"]) for p in pos),
-        f"Risque au SL : {n * lots * contract * dist:.0f} $ "
-        f"(solde démo {float(info.get('balance', 0)):,.0f} $)".replace(",", " "),
-        f"_{ref}_",
-    ])
+def empreinte(c):
+    return f"{zlib.crc32(ids_compte(c)[1].encode()):08x}"
 
 
-# ───────────────────────────── FTMO Challenge : compte séparé (Brokersocket) ─────────────────────────────
-# Réglages dans le bloc "ftmo" de config.json. Secrets GitHub : FTMO_ACCOUNT_ID (identifiant Brokersocket du compte FTMO)
-# et, seulement si la clé diffère de celle de la démo, FTMO_API_KEY. Sans FTMO_ACCOUNT_ID, rien ne change.
-FTMO_DEFAULTS = {
-    "actif": False, "execution_auto": True, "auto_niveaux": ["PRENDRE"], "auto_votes": 5, "bouton_execution": True,
-    "positions": 4, "tp4_r": 4.0,
-    "lot": 0.01,                      # lot de chaque position, par palier de solde
-    "palier_usd": 0,                  # 0 = lot fixe ; 10000 = +`lot` par tranche de 10 000 $ (le lot redescend avec le solde)
-    "solde_initial": 10000.0,
-    "perte_max_signal_usd": 100.0,
-    "stop_jour_usd": 200.0,           # plus aucun nouveau trade quand la perte du jour atteint ce montant
-    "limite_jour_usd": 300.0,         # aucun trade qui pourrait dépasser cette perte si tous les SL étaient touchés
-    "fermeture_jour_usd": 280.0,      # positions du bot fermées si la perte du jour atteint ce montant
-    "limite_totale_usd": 900.0,       # même règle sur la perte totale (FTMO : 1 000 $)
-    "symbole": "XAUUSD", "ecart_max_r": 0.5, "age_max_minutes": 240,
-    "suivre_sl_du_bot": True, "fermer_a_la_fin_du_bot": True,
-}
-FTMO_TAG = "FT"
+def live_allume(state):
+    """Vrai seulement si TU as activé le live dans Telegram, pour CE compte."""
+    s = cstate(state, "live")
+    return bool(s.get("allume") and s.get("empreinte") == empreinte("live"))
 
 
-def ftmo_cfg(cfg):
-    return {**FTMO_DEFAULTS, **(cfg.get("ftmo") or {})}
-
-
-def ftmo_lot(d, balance):
-    """Lot de chaque position du bot : `lot` par tranche complète de `palier_usd`, au moins `lot`. Palier 0 = lot fixe."""
-    pal = float(d.get("palier_usd") or 0)
-    k = max(1, int(balance / pal + 1e-9)) if pal > 0 else 1
-    return round(k * float(d["lot"]), 2)
-
-
-def ftmo_env():
-    return (os.getenv("FTMO_API_KEY", "").strip() or os.getenv("BROKERSOCKET_API_KEY", "").strip(),
-            os.getenv("FTMO_ACCOUNT_ID", "").strip())
-
-
-def ftmo_on(cfg):
-    key, acc = ftmo_env()
-    # jamais le même compte que la démo
-    return bool(ftmo_cfg(cfg)["actif"] and key and acc and acc != os.getenv("BROKERSOCKET_ACCOUNT_ID", "").strip())
+def compte_actif(cfg, state, c):
+    """Vrai si de nouveaux trades peuvent partir sur ce compte."""
+    return compte_on(cfg, c) and (c != "live" or live_allume(state))
 
 
 @contextlib.contextmanager
-def ftmo_account_env():
-    """Dirige les appels Brokersocket vers le compte FTMO, puis remet le compte démo."""
-    names = ("BROKERSOCKET_API_KEY", "BROKERSOCKET_ACCOUNT_ID")
-    old = {n: os.environ.get(n) for n in names}
-    os.environ.update(dict(zip(names, ftmo_env())))
+def compte_env(c):
+    """Dirige les appels Brokersocket vers ce compte, puis remet le précédent."""
+    old, EN_COURS["c"] = EN_COURS["c"], c
     try:
         yield
     finally:
-        for n, v in old.items():
-            if v is None:
-                os.environ.pop(n, None)
-            else:
-                os.environ[n] = v
+        EN_COURS["c"] = old
 
 
-def ftmo_state(state):
-    f = state.setdefault("ftmo", {})
-    f.setdefault("trades", {})
-    return f
+def bs_call(method, path, body=None, key=None, timeout=40):
+    """Appel REST Brokersocket (compte MT5 dans le cloud). `key` = clé d'idempotence : le même ordre ne part jamais deux fois."""
+    cle, acc = ids_compte(EN_COURS["c"])
+    headers = {"Authorization": "Bearer " + cle, "Content-Type": "application/json", "Accept": "application/json", "User-Agent": "bot-xauusd"}
+    if key:
+        headers["Idempotency-Key"] = key
+    for essai in range(3):
+        req = urllib.request.Request(f"https://api.brokersocket.com/v1/accounts/{acc}{path}", method=method,
+                                     data=json.dumps(body).encode() if body is not None else None, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                txt = r.read().decode()
+                return json.loads(txt) if txt else None
+        except urllib.error.HTTPError as e:
+            msg = e.read().decode(errors="ignore")[:300]
+            if method == "GET" and e.code in (429, 503, 504) and essai < 2:  # lecture seulement : un ordre n'est jamais renvoyé ici
+                time.sleep(2 + 2 * essai)
+                continue
+            try:
+                j = json.loads(msg)
+                msg = f"{j.get('error', '')} {j.get('message', '')}".strip() or msg
+            except Exception:  # noqa: BLE001
+                pass
+            raise DemoError(f"Brokersocket {e.code} : {msg}") from None
+        except Exception as e:  # noqa: BLE001
+            raise DemoError(f"Brokersocket injoignable ({e})") from None
 
 
-def ftmo_done(tid):
-    return bool(DEMO["state"] and tid in DEMO["state"].get("ftmo", {}).get("trades", {}))
+def _positions():
+    return [dict(id=str(p["ticket"]), symbol=p.get("symbol"), type=str(p.get("type", "")).upper(), volume=float(p.get("volume") or 0),
+                 openPrice=p.get("price_open"), stopLoss=p.get("sl"), takeProfit=p.get("tp"), comment=str(p.get("comment") or ""),
+                 profit=p.get("profit"), prix=p.get("price_current")) for p in (bs_call("GET", "/positions") or [])]
 
 
-def ftmo_account(cfg):
-    for attempt in range(3):  # juste après une reconnexion, le solde peut arriver vide
-        info = mapi(cfg, "GET", "/account-information") or {}
-        if info.get("balance") is not None and info.get("equity") is not None:
+def lire_compte(c):
+    """Solde, équité, devise… Vérifie que c'est bien le compte attendu : sinon AUCUN ordre."""
+    for essai in range(3):  # juste après une reconnexion, le solde peut arriver vide
+        a = bs_call("GET", "") or {}
+        if a.get("balance") is not None and a.get("equity") is not None:
             break
-        if attempt < 2:
+        if essai < 2:
             time.sleep(5)
     else:
         raise DemoError("solde du compte momentanément indisponible chez Brokersocket")
-    name = f"{info.get('server', '')} {info.get('broker', '')}"
-    if "FTMO" not in name.upper():
-        raise DemoError(f"ce compte n'est pas un compte FTMO ({name.strip() or '?'}) : AUCUN ordre passé")
-    return info
+    genre, serveur = str(a.get("trade_mode") or "").lower(), str(a.get("server") or "")
+    ftmo = "FTMO" in f"{serveur} {a.get('company') or ''}".upper()
+    if c == "demo" and not ("demo" in genre or (not genre and "demo" in serveur.lower())):
+        raise DemoError(f"compte non démo ({genre or 'type inconnu'}, serveur {serveur or '?'}) : AUCUN ordre passé")
+    if c == "ftmo" and not ftmo:
+        raise DemoError(f"ce compte n'est pas un compte FTMO ({serveur or '?'}) : AUCUN ordre passé")
+    if c == "live" and (ftmo or genre != "real"):
+        raise DemoError(f"ce compte n'est pas un compte réel personnel ({genre or 'type inconnu'}, serveur {serveur or '?'}) : AUCUN ordre passé")
+    return dict(solde=float(a["balance"]), equite=float(a["equity"]), devise=str(a.get("currency") or "USD"), serveur=serveur,
+                broker=str(a.get("company") or ""), genre=genre, levier=a.get("leverage"), libre=a.get("margin_free"),
+                ordres=a.get("trade_allowed", True))
 
 
-def ftmo_day_loss(f, info):
-    """Perte du jour comme FTMO : solde à minuit (heure de Prague = Paris) moins l'équité actuelle."""
-    day = pd.Timestamp.now(tz="Europe/Paris").strftime("%Y-%m-%d")
-    if f.get("jour", {}).get("date") != day:
-        f["jour"] = dict(date=day, solde=float(info.get("balance", 0)))
-    return f["jour"]["solde"] - float(info.get("equity", 0))
+def est_cent(info):
+    return info["devise"].upper() in ("USC", "EUC", "GBC", "CENT")
 
 
-def ftmo_open_risk(positions, quote, contract):
+def argent(v, info=None, signe=False):
+    """Montant lisible ; sur un compte Cent, les centimes sont convertis en dollars."""
+    v = float(v)
+    dev = {"EUR": "€", "EUC": "€", "GBP": "£", "GBC": "£"}.get(info["devise"].upper(), "$") if info else "$"
+    if info and est_cent(info):
+        v /= 100
+    v = 0.0 if abs(v) < 0.005 else v
+    return (f"{v:+,.2f}" if signe else f"{v:,.2f}" if abs(v) < 1000 else f"{v:,.0f}").replace(",", " ").replace(".", ",") + f" {dev}"
+
+
+def lot_txt(v):
+    return f"{v:.2f}".replace(".", ",")
+
+
+PREFIXES = {"or": ("XAUUSD", "GOLD"), "nas": ("US100.CASH", "NAS100", "US100", "USTEC", "USTECH", "NDX100")}
+
+
+def fiche(state, c, marche):
+    """(symbole exact chez ce broker, sa fiche). Le compte doit être sélectionné. Jamais un contrat à terme ni un symbole fermé."""
+    noms = cstate(state, c).setdefault("symboles", {})
+    if cstate(state, c).get("symboles_pour") != empreinte(c):  # autre compte : on recherche les symboles à nouveau
+        noms.clear()
+        cstate(state, c)["symboles_pour"] = empreinte(c)
+    lire = lambda s: bs_call("GET", f"/symbols/{urllib.parse.quote(s)}") or {}
+    if noms.get(marche):
+        x = lire(noms[marche])
+        if x.get("contract_size"):
+            return noms[marche], x
+    tous = [str(x.get("name") or x.get("symbol") if isinstance(x, dict) else x) for x in (bs_call("GET", "/symbols") or [])]
+    for pre in PREFIXES[marche]:
+        for s in sorted((s for s in tous if s.upper().startswith(pre) and "FT" not in s.upper()[len(pre):] and "FUT" not in s.upper()
+                         and ".CRP" not in s.upper()), key=len):
+            x = lire(s)
+            if x.get("contract_size") and x.get("trade_mode", 4) == 4 and x.get("trading", "full") == "full":
+                noms[marche] = s
+                return s, x
+    raise DemoError(f"{'or' if marche == 'or' else 'Nasdaq'} introuvable chez ce broker")
+
+
+def cotation(sym):
+    q = bs_call("GET", f"/symbols/{urllib.parse.quote(sym)}/tick") or {}
+    bid, ask = float(q.get("bid") or 0), float(q.get("ask") or 0)
+    if not (500 < bid <= ask) or ask - bid > 0.0015 * bid:
+        raise DemoError(f"cotation {sym} anormale ({bid} / {ask})")
+    return bid, ask
+
+
+def valeur_point(spec, info):
+    """Perte, dans la devise du compte, de 1 lot quand le prix recule de 1 (1 $ pour l'or, 1 point pour le Nasdaq)."""
+    contrat = float(spec.get("contract_size") or 0)
+    lu = float(spec.get("tick_value") or 0) / float(spec["tick_size"]) if spec.get("tick_size") else 0.0
+    if est_cent(info):  # le broker convertit lui-même en centimes
+        v = lu or contrat * 100
+    else:
+        v = max(lu, contrat)
+    if v <= 0:
+        raise DemoError(f"fiche du symbole incomplète ({spec.get('name', '?')})")
+    return v
+
+
+def risque_ouvert(state, c, info):
     """Perte supplémentaire si tous les SL des positions ouvertes (même manuelles) étaient touchés."""
-    risk, autres = 0.0, {}
-    for p in positions:
-        sym = str(p.get("symbol") or "")
-        sl = float(p.get("stopLoss") or 0)
+    total, vu = 0.0, {}
+    for p in _positions():
+        sl, sym = float(p["stopLoss"] or 0), str(p["symbol"])
         if not sl:
             raise DemoError("une position ouverte n'a pas de SL : aucun nouveau trade")
-        q, size = quote, contract
-        if quote is None or (sym and not sym.upper().startswith("XAU")):  # autre actif (Nasdaq…) : son propre prix et son propre contrat
-            if sym not in autres:
-                enc = urllib.parse.quote(sym)
-                autres[sym] = (mapi({}, "GET", f"/symbols/{enc}/current-price") or {},
-                               float((mapi({}, "GET", f"/symbols/{enc}/specification") or {}).get("contractSize") or 1))
-            q, size = autres[sym]
-        buy = "BUY" in p["type"] or p["type"] == "0"
-        move = float(q["bid"]) - sl if buy else sl - float(q["ask"])
-        risk += max(move, 0.0) * float(p["volume"]) * size
-    return risk
+        if sym not in vu:
+            vu[sym] = (cotation(sym), valeur_point(bs_call("GET", f"/symbols/{urllib.parse.quote(sym)}") or {}, info))
+        (bid, ask), vp = vu[sym]
+        total += max(bid - sl if "BUY" in p["type"] else sl - ask, 0.0) * p["volume"] * vp
+    return total
 
 
-def ftmo_execute(cfg, state, tid, mode):
-    """Passe le trade `tid` sur le compte FTMO, seulement si les limites restent respectées."""
-    d = ftmo_cfg(cfg)
-    if tid.startswith("TEST"):
-        return "🧪 " + ftmo_status(cfg, state) + "\n\n✅ Bouton FTMO OK : test, aucun ordre passé."
-    if not ftmo_on(cfg):
-        return "⚠️ Compte FTMO non configuré : mets `\"actif\": true` dans le bloc `ftmo` et ajoute le secret FTMO\\_ACCOUNT\\_ID."
-    f = ftmo_state(state)
-    ref = f"{tid.split('|')[0]} du {hhmm(pd.Timestamp(tid.split('|')[-1]))}"
-    if tid in f["trades"]:
-        return f"ℹ️ Trade {ref} déjà exécuté sur FTMO."
-    st = state.get("suivis", {}).get(tid)
-    if not st:
-        return f"🚫 FTMO · trade {ref} terminé ou introuvable."
-    t = _trade_from_json(st["trade"])
-    if t["hit1"]:
-        return f"🚫 FTMO · trade {ref} : TP1 déjà touché, trop tard."
-    if pd.Timestamp.now(tz="UTC") - t["opened"] > pd.Timedelta(minutes=d["age_max_minutes"]):
-        return f"🚫 FTMO · trade {ref} : signal trop vieux."
-    pos = []
-    try:
-        with ftmo_account_env():
-            info = ftmo_account(cfg)
-            sym, spec = demo_symbol({"demo": d}, {"demo": f})
-            q = mapi(cfg, "GET", f"/symbols/{urllib.parse.quote(sym)}/current-price") or {}
-            lng = t["dir"] == 1
-            price = float(q["ask"] if lng else q["bid"])
-            sl = t["stop"]
-            dist = (price - sl) * t["dir"]
-            if dist <= 0 or (t["tp1"] - price) * t["dir"] <= 0 or (price - t["entry"]) * t["dir"] > d["ecart_max_r"] * t["risk"]:
-                return f"🚫 FTMO · trade {ref} : le prix ({px(price)}) a trop bougé. Rien n'est exécuté."
-            n = 4 if int(d["positions"]) >= 4 else 3 if int(d["positions"]) == 3 else 1
-            contract = float(spec.get("contractSize") or cfg.get("oz_per_lot", 100))
-            digits = int(spec.get("digits") or 2)
-            lots = ftmo_lot(d, float(info.get("balance", 0)))
-            loss = n * (dist + 0.40) * contract * lots
-            if loss > d["perte_max_signal_usd"] + 1e-9:
-                return f"🚫 FTMO · trade {ref} : SL trop loin ({loss:.0f} $ de perte, maximum {d['perte_max_signal_usd']:.0f} $)."
-            day_loss = ftmo_day_loss(f, info)
-            if day_loss >= d["stop_jour_usd"]:
-                return f"⛔ FTMO · stop du jour atteint (-{day_loss:.0f} $). Trade {ref} non exécuté."
-            positions = mapi(cfg, "GET", "/positions") or []
-            tag = f"{FTMO_TAG}{zlib.crc32(tid.encode()):08x}"
-            if any(tag in str(p.get("comment", "")) for p in positions):
-                return f"ℹ️ Trade {ref} déjà ouvert sur FTMO."
-            worst = ftmo_open_risk(positions, q, contract) + loss
-            if day_loss + worst > d["limite_jour_usd"]:
-                return f"⛔ FTMO · trade {ref} refusé : il pourrait dépasser la limite du jour ({d['limite_jour_usd']:.0f} $)."
-            if d["solde_initial"] - float(info.get("equity", 0)) + worst > d["limite_totale_usd"]:
-                return f"⛔ FTMO · trade {ref} refusé : il pourrait dépasser la perte totale ({d['limite_totale_usd']:.0f} $)."
-            tps = [t["tp1"], t["tp2"], t["tp3"] if t.get("has_tp3", True) else t["tp2"],
-                   t["entry"] + t["dir"] * float(d["tp4_r"]) * t["risk"]][:n]
-            for k, tp in enumerate(tps):
-                res = demo_trade(cfg, {"actionType": "ORDER_TYPE_BUY" if lng else "ORDER_TYPE_SELL", "symbol": sym, "volume": lots,
-                                       "stopLoss": round(sl, digits), "takeProfit": round(tp, digits),
-                                       "comment": f"{tag} {k + 1}/{n}"})
-                pos.append(dict(id=str(res.get("positionId") or res.get("orderId") or ""), tp=round(tp, digits)))
-                if k == 3:
-                    pos[-1]["sl_apres_tp3"] = round(t["tp2"], digits)
-    except DemoError as e:
-        if pos:
-            f["trades"][tid] = dict(mode=mode, dir=t["dir"], positions=pos, digits=digits, sl=round(sl, digits))
-        return f"⚠️ FTMO · exécution impossible pour {ref} : {e}" + (f" ({len(pos)} position(s) passée(s))" if pos else "")
-    f["trades"][tid] = dict(mode=mode, t=pd.Timestamp.now(tz="UTC").isoformat(), dir=t["dir"], lots=lots, price=price,
-                            sym=sym, positions=pos, digits=digits, sl=round(sl, digits))
-    return "\n".join([
-        f"🏆 *Exécuté sur FTMO* · {'automatique' if mode == 'auto' else 'depuis le bouton'}",
-        f"{'🟢 BUY' if lng else '🔴 SELL'} {sym} · {n} × {lots:g} lot à {px(price)}",
-        f"✋ SL : {pxr(sl)} · 🎯 TP : " + " / ".join(pxr(p["tp"]) for p in pos),
-        f"Risque au SL : {n * lots * contract * dist:.0f} $ · perte du jour : {max(day_loss, 0):.0f} $",
-    ])
+# ── limites de perte ──
+def reperes(cfg, state, c, info):
+    """Soldes de référence du jour, de la semaine et sommet. FTMO compte depuis le solde de minuit ; live depuis l'équité."""
+    s, p = cstate(state, c), pd.Timestamp.now(tz=PARIS)
+    if s.get("empreinte_ref") != empreinte(c):  # nouveau compte (ex. FTMO étape 2) : on repart de zéro
+        if s.get("empreinte_ref"):
+            for k in ("jour", "semaine", "sommet", "objectif"):
+                s.pop(k, None)
+        s["empreinte_ref"] = empreinte(c)
+    base = info["solde"] if c == "ftmo" else info["equite"]
+    jour, lundi = p.strftime("%Y-%m-%d"), (p.tz_localize(None).normalize() - pd.Timedelta(days=p.dayofweek)).strftime("%Y-%m-%d")
+    if (s.get("jour") or {}).get("date") != jour:
+        s["jour"] = dict(date=jour, solde=base)
+    if (s.get("semaine") or {}).get("date") != lundi:
+        s["semaine"] = dict(date=lundi, solde=base)
+    s["sommet"] = max(float(s.get("sommet") or 0), info["solde"])
+    return s
 
 
-def ftmo_auto(cfg, state, tid, t, dec):
-    d = ftmo_cfg(cfg)
-    if not (ftmo_on(cfg) and d["execution_auto"] and dec not in AUTO_BLOCKED):
-        return
-    if dec in d["auto_niveaux"] or sum(bool(v) for v in (t.get("votes") or [])) >= int(d["auto_votes"]):
-        send(ftmo_execute(cfg, state, tid, "auto"))
-
-
-def ftmo_follow(cfg, state, tid, ev):
-    """Même suivi que la démo (break-even, SL au TP1, fermeture), appliqué au compte FTMO."""
-    if ftmo_on(cfg) and tid in ftmo_state(state)["trades"]:
-        with ftmo_account_env():
-            demo_follow({"demo": {**ftmo_cfg(cfg), "nom": "FTMO"}}, {"demo": state["ftmo"]}, tid, ev)
-
-
-def ftmo_guard(cfg, state):
-    """À chaque passage : si la perte du jour ou totale approche la limite, ferme les positions ouvertes par le bot."""
-    if not ftmo_on(cfg):
-        return
-    d, f = ftmo_cfg(cfg), ftmo_state(state)
-    try:
-        with ftmo_account_env():
-            info = ftmo_account(cfg)
-            f["echecs"] = 0
-            day_loss = ftmo_day_loss(f, info)
-            total = d["solde_initial"] - float(info.get("equity", 0))
-            if day_loss < d["fermeture_jour_usd"] and total < d["limite_totale_usd"]:
-                return
-            mine = [p for p in (mapi(cfg, "GET", "/positions") or []) if str(p.get("comment", "")).startswith(FTMO_TAG)]
-            for p in mine:
-                demo_trade(cfg, {"actionType": "POSITION_CLOSE_ID", "positionId": p["id"]})
-        if mine:
-            send(f"⛔ *FTMO : protection déclenchée* (jour -{max(day_loss, 0):.0f} $, total -{max(total, 0):.0f} $). "
-                 f"{len(mine)} position(s) fermée(s).")
-    except DemoError as e:
-        f["echecs"] = f.get("echecs", 0) + 1
-        print(f"FTMO : surveillance impossible ({e}), échec {f['echecs']}")
-        if f["echecs"] == 2:  # un seul message, et seulement si la panne dure
-            send(f"⚠️ FTMO : surveillance des limites impossible depuis 2 passages ({e}). Vérifie ton compte.")
-
-
-def ftmo_status(cfg, state):
-    if not ftmo_on(cfg):
-        return "🏆 FTMO : *désactivé* (bloc `ftmo` de config.json et secret FTMO\\_ACCOUNT\\_ID)."
-    d, f = ftmo_cfg(cfg), ftmo_state(state)
-    try:
-        with ftmo_account_env():
-            info = ftmo_account(cfg)
-            n = len(mapi(cfg, "GET", "/positions") or [])
-    except DemoError as e:
-        return f"⚠️ FTMO : {e}"
-    return (f"🏆 *FTMO Challenge*\nSolde {float(info.get('balance', 0)):.2f} $ · équité {float(info.get('equity', 0)):.2f} $\n"
-            f"Perte du jour : {max(ftmo_day_loss(f, info), 0):.0f} $ / stop {d['stop_jour_usd']:.0f} $\n"
-            + "\n".join(res_lignes(cfg, "ftmo", float(info.get("balance", 0)))) + "\n"
-            f"Positions ouvertes : {n} · lot actuel {ftmo_lot(d, float(info.get('balance', 0))):g} × {d['positions']}"
-            + (f" (flexible : {d['lot']:g} par {d['palier_usd']:g} $)" if d.get("palier_usd") else " (fixe)"))
-
-
-AUTO_BLOCKED = ("NUIT", "NEWS", "RISQUE", "TAILLE", "TM")  # nuit, annonce ou risque : jamais en automatique
-
-
-def demo_wants(cfg, t, dec):
-    """Vrai si ce trade doit partir tout seul : note Claude dans `auto_niveaux`, ou assez de stratégies d'accord."""
-    d = demo_cfg(cfg)
-    if not d["execution_auto"] or dec in AUTO_BLOCKED:
-        return False
-    return dec in d["auto_niveaux"] or sum(bool(v) for v in (t.get("votes") or [])) >= int(d["auto_votes"])
-
-
-def demo_auto(cfg, state, tid, t, dec):
-    """Exécution automatique d'un trade qui vient d'être enregistré."""
-    if not (demo_on(cfg) and demo_wants(cfg, t, dec)):
-        return
-    msg = demo_execute(cfg, state, tid, "auto")
-    print("Démo : " + msg.replace("*", "").replace("_", "").split("\n")[0])
-    send(msg)
-
-
-def demo_follow(cfg, state, tid, ev):
-    """Suit le SL du bot sur les positions démo encore ouvertes (break-even, SL au TP1) et les ferme à la fin du trade."""
-    d = demo_cfg(cfg)
-    tr = state.get("demo", {}).get("trades", {}).get(tid)
-    if not (tr and demo_on(cfg)) or tr.get("fini"):
-        return
-    try:
-        open_ids = {str(p.get("id")) for p in (mapi(cfg, "GET", "/positions") or [])}
-    except DemoError as e:
-        print(f"Démo : positions illisibles ({e})")
-        return
-    mine = [p for p in tr["positions"] if p["id"] in open_ids]
-    if ev["type"] in ("tp1", "tp2") and ev.get("new_stop") and d["suivre_sl_du_bot"]:
-        new_sl = round(ev["new_stop"][0], tr.get("digits", 2))
-        for p in mine:
-            try:
-                demo_trade(cfg, {"actionType": "POSITION_MODIFY", "positionId": p["id"], "stopLoss": new_sl, "takeProfit": p["tp"]})
-            except DemoError as e:
-                print(f"Démo : SL non déplacé sur {p['id']} ({e})")
-        if mine:
-            send(f"⚡ {d.get('nom', 'Compte démo')} : SL déplacé à {pxr(new_sl)} sur {len(mine)} position(s) encore ouverte(s).")
-    elif ev["type"] == "exit":
-        tr["fini"] = True
-        if ev.get("kind") == "tp3" and d["suivre_sl_du_bot"]:
-            # la 4e position reste ouverte vers TP4 ; son SL monte au TP2 (si refusé, elle est fermée comme les autres)
-            for p in [p for p in mine if p.get("sl_apres_tp3")]:
-                try:
-                    demo_trade(cfg, {"actionType": "POSITION_MODIFY", "positionId": p["id"],
-                                     "stopLoss": p["sl_apres_tp3"], "takeProfit": p["tp"]})
-                    mine.remove(p)
-                    send(f"⚡ {d.get('nom', 'Compte démo')} : TP3 touché, la 4e position continue vers {pxr(p['tp'])} "
-                         f"(SL à {pxr(p['sl_apres_tp3'])}).")
-                except DemoError as e:
-                    print(f"Démo : 4e position {p['id']} non gardée ({e})")
-        if d["fermer_a_la_fin_du_bot"] and mine:
-            ok = 0
-            for p in mine:
-                try:
-                    demo_trade(cfg, {"actionType": "POSITION_CLOSE_ID", "positionId": p["id"]})
-                    ok += 1
-                except DemoError as e:
-                    print(f"Démo : position {p['id']} non fermée ({e})")
-            send(f"⚡ {d.get('nom', 'Compte démo')} : trade terminé pour le bot, {ok} position(s) encore ouverte(s) fermée(s).")
-
-
-def demo_status(cfg, state):
-    """Réponse à /demo : état du compte démo et des positions."""
-    if not demo_on(cfg):
-        return ("⚡ Compte démo : *désactivé*. Mets `\"actif\": true` dans le bloc `demo` de config.json et ajoute les secrets "
-                "BROKERSOCKET_API_KEY et BROKERSOCKET_ACCOUNT_ID.")
-    d = demo_cfg(cfg)
-    try:
-        info = demo_account(cfg)
-        sym, _ = demo_symbol(cfg, state)
-        pos = [p for p in (mapi(cfg, "GET", "/positions") or []) if p.get("symbol") == sym]
-    except DemoError as e:
-        return f"⚠️ Compte démo : {e}"
-    lines = [f"⚡ *Compte démo* {info.get('broker', '')} · {info.get('server', '')}",
-             f"Solde {float(info.get('balance', 0)):,.2f} $ · équité {float(info.get('equity', 0)):,.2f} $".replace(",", " "),
-             *res_lignes(cfg, "demo", float(info.get("balance", 0))),
-             f"Auto : {'✅ ' + ', '.join(d['auto_niveaux']) if d['execution_auto'] else '❌'} · bouton : {'✅' if d['bouton_execution'] else '❌'} · "
-             f"{d['positions']} position(s) · {d['lot_par_palier']:g} lot par {d['palier_usd']:g} $ · auto dès {d['auto_votes']}/5",
-             f"Positions {sym} ouvertes : {len(pos)}"]
-    for p in pos:
-        lines.append(f"• {'BUY' if 'BUY' in str(p.get('type')) else 'SELL'} {p.get('volume')} à {p.get('openPrice')} · "
-                     f"SL {p.get('stopLoss', '-')} · TP {p.get('takeProfit', '-')} · {float(p.get('profit', 0)):+.2f} $")
-    return "\n".join(lines)
-
-
-
-
-# ───────────────────────────── Range Balke : compte démo, et FTMO avec "ftmo": true ─────────────────────────────
-# Stratégie mécanique à part : elle n'utilise ni les votes, ni la note de Claude, ni TP1-TP4. Lot toujours fixe.
-# Range 3h05-6h05 heure serveur MT5 (New York + 7 h). Prix au-dessus : achat. En dessous : vente. 1 achat et 1 vente par jour.
-# SL à 1 %, sortie à 18h55 serveur (17h55 à Paris la plupart du temps). Réglages : bloc "balke" de config.json.
-BALKE_DEFAULTS = {"actif": False, "lot": 0.02, "ftmo": False, "lot_ftmo": 0.02, "sl_pct": 1.0, "entree_des_paris": "08:00", "essais_max": 3}
-BALKE_RANGE = (185, 365)   # minutes, heure serveur
-BALKE_FIN = 18 * 60 + 55
-
-
-def balke_cfg(cfg):
-    return {**BALKE_DEFAULTS, **(cfg.get("balke") or {})}
-
-
-def server_clock(ts):
-    """Heure serveur MT5 (New York + 7 h) : (date, minutes depuis minuit)."""
-    s = ts.tz_convert(NY).tz_localize(None) + pd.Timedelta(hours=7)
-    return s.date(), s.hour * 60 + s.minute
-
-
-def balke_range(df5, day):
-    """Plus haut / plus bas des bougies 5m de 3h05 à 6h05 (serveur) du jour, ou None s'il en manque trop."""
-    s = df5.index.tz_convert(NY).tz_localize(None) + pd.Timedelta(hours=7)
-    mn = s.hour * 60 + s.minute
-    w = df5[(s.date == day) & (mn >= BALKE_RANGE[0]) & (mn < BALKE_RANGE[1])]
-    if len(w) < 30:  # 36 bougies attendues
-        return None
-    return float(w["High"].max()), float(w["Low"].min())
-
-
-def balke_quote(cfg, state):
-    """(bid, ask) du broker démo ; à défaut la cotation au comptant."""
-    if demo_on(cfg):
-        try:
-            sym, _ = demo_symbol(cfg, state)
-            q = mapi(cfg, "GET", f"/symbols/{urllib.parse.quote(sym)}/current-price") or {}
-            return float(q["bid"]), float(q["ask"])
-        except (DemoError, KeyError, TypeError, ValueError) as e:
-            print(f"Balke : cotation démo illisible ({e})")
-    return SPOT["bid"], SPOT["ask"]
-
-
-def balke_nom(state):
-    return "Range Balke" + (" · FTMO" if state.get("compte") == "ftmo" else "")
-
-
-def balke_end(state, pos, price, why):
-    """Clôt le trade dans l'état du bot et envoie le résultat."""
-    gain = (price - pos["entree"]) * pos["dir"]
-    st = state["balke"]
-    st["pos"] = None
-    st["trades"] = (st.get("trades", []) + [dict(pos, sortie=round(price, 2), gain=round(gain, 2), raison=why,
-                                                 fin=pd.Timestamp.now(tz="UTC").isoformat())])[-400:]
-    usd_ = gain * pos["lot"] * pos["contrat"]
-    send(f"{'✅' if gain > 0 else '❌'} *{balke_nom(state)} terminé* ({why})\n"
-         f"{'BUY' if pos['dir'] == 1 else 'SELL'} {px(pos['entree'])} → {px(price)}\n"
-         f"Résultat estimé : {usd(usd_)} pour {pos['lot']:g} lot ({rtxt(gain / pos['risque'])}), hors frais")
-
-
-def balke_manage(cfg, state, df5, now):
-    """Suit la position ouverte : SL chez le broker, fermeture à l'heure de sortie (réessayée à chaque passage)."""
-    pos = state["balke"]["pos"]
-    mine = [p for p in _positions() if p["id"] == pos["id"]]
-    if not mine:
-        seen = df5[df5.index >= pd.Timestamp(pos["t"]).floor("5min")] if df5 is not None else None
-        touched = seen is not None and len(seen) and (seen["Low"].min() <= pos["sl"] + 1 if pos["dir"] == 1
-                                                      else seen["High"].max() >= pos["sl"] - 1)
-        bid, ask = balke_quote(cfg, state)
-        price = pos["sl"] if touched else (bid if pos["dir"] == 1 else ask) or pos["entree"]
-        balke_end(state, pos, price, "SL touché" if touched else "position fermée hors du bot")
-        return
-    day, mn = server_clock(now)
-    if str(day) == pos["jour"] and mn < BALKE_FIN:
-        return
-    bid, ask = balke_quote(cfg, state)
-    # clé propre à chaque passage : un refus passé ne bloque pas l'essai suivant, et une position fermée ne peut pas l'être deux fois
-    res = bs_call("POST", f"/positions/{pos['id']}/close", dict(volume=mine[0]["volume"]),
-                  key=f"balke-close-{pos['id']}-{now.strftime('%Y%m%d%H%M')}") or {}
-    if res.get("state") not in ("completed", "placed", "partial") or any(p["id"] == pos["id"] for p in _positions()):
-        raise DemoError(f"position {pos['id']} pas encore fermée ({res.get('state', '?')} {res.get('message', '')})")
-    price = float((res.get("result") or {}).get("price") or 0) or (bid if pos["dir"] == 1 else ask) or pos["entree"]
-    balke_end(state, pos, price, "sortie de 17h55")
-
-
-def balke_ftmo_refus(d, f, info, price, lot, contract, q):
-    """Mêmes limites que ftmo_execute. Retourne la raison du refus, ou ''."""
-    b = d["balke_sl"]
-    loss = (price * b / 100 + 0.40) * contract * lot
-    day_loss = ftmo_day_loss(f, info)
-    worst = ftmo_open_risk(mapi({}, "GET", "/positions") or [], q, contract) + loss
-    if loss > d["perte_max_signal_usd"] + 1e-9:
-        return f"SL trop loin ({loss:.0f} $, maximum {d['perte_max_signal_usd']:.0f} $)"
-    if day_loss >= d["stop_jour_usd"]:
-        return f"stop du jour atteint (-{day_loss:.0f} $)"
-    if day_loss + worst > d["limite_jour_usd"]:
-        return f"il pourrait dépasser la limite du jour ({d['limite_jour_usd']:.0f} $)"
-    if d["solde_initial"] - float(info.get("equity", 0)) + worst > d["limite_totale_usd"]:
-        return f"il pourrait dépasser la perte totale ({d['limite_totale_usd']:.0f} $)"
-    return ""
-
-
-def balke_open(cfg, state, d, day, sig, rg, now):
-    """Passe l'ordre sur le compte en cours (démo, ou FTMO avec ses limites) : 1 position, SL, sans TP."""
-    st = state["balke"]
-    ftmo = state.get("compte") == "ftmo"
-    info = ftmo_account(cfg) if ftmo else demo_account(cfg)  # chaque compte vérifie que c'est bien le sien
-    sym, spec = demo_symbol(cfg, state)
-    side = "A" if sig == 1 else "V"
-    tag = ("FT" if ftmo else "") + f"BALKE {day:%y%m%d} {side}"  # « FT » : la protection FTMO ferme aussi cette position
-    contract = float(spec.get("contractSize") or cfg.get("oz_per_lot", 100))
-    digits = int(spec.get("digits") or 2)
-    found = [p for p in _positions() if tag in str(p.get("comment", ""))]
-    if not found:
-        bid, ask = balke_quote(cfg, state)
-        if ftmo:
-            why = balke_ftmo_refus(dict(ftmo_cfg(cfg), balke_sl=float(d["sl_pct"])), state["ftmo"], info, float(ask if sig == 1 else bid),
-                                   float(d["lot"]), contract, dict(bid=bid, ask=ask))
-            if why:
-                st["faits"].append(side)
-                send(f"⛔ Range Balke · FTMO : {'achat' if sig == 1 else 'vente'} non pris, {why}.")
-                return
-        n = st["essais"].get(side, 0) + 1
-        if n > int(d["essais_max"]):
-            return
-        st["essais"][side] = n
-        price = float(ask if sig == 1 else bid)
-        res = bs_call("POST", "/orders", dict(symbol=sym, type="buy" if sig == 1 else "sell", volume=float(d["lot"]),
-                                              sl=round(price * (1 - sig * float(d["sl_pct"]) / 100), digits), comment=tag),
-                      key=f"{tag}-{n}".replace(" ", "-")) or {}
-        found = [p for p in _positions() if tag in str(p.get("comment", ""))]
-        if not found:
-            r = res.get("result") or {}
-            if res.get("state") not in ("completed", "placed", "partial") or not (r.get("position") or r.get("order")):
-                raise DemoError(f"ordre non confirmé ({res.get('state', '?')} {res.get('message', '')})")
-            found = [dict(id=str(r.get("position") or r.get("order")), openPrice=r.get("price") or price, volume=d["lot"], stopLoss=None)]
-    p = found[0]
-    entry = float(p.get("openPrice") or 0)
-    sl = float(p.get("stopLoss") or 0) or round(entry * (1 - sig * float(d["sl_pct"]) / 100), digits)
-    st["faits"].append(side)
-    st["pos"] = dict(id=p["id"], dir=sig, entree=entry, sl=sl, risque=abs(entry - sl), lot=float(p.get("volume") or d["lot"]),
-                     contrat=contract, jour=str(day), t=now.isoformat())
-    risk = abs(entry - sl) * st["pos"]["lot"] * contract
-    send("\n".join([
-        f"{'🟢 BUY' if sig == 1 else '🔴 SELL'} *XAUUSD · Range Balke* ({'🏆 compte FTMO' if ftmo else 'compte démo'})",
-        f"Entrée : {px(entry)} · 1 position de {st['pos']['lot']:g} lot",
-        f"💼 Solde {'FTMO' if ftmo else 'démo'} : {money0(float(info.get('balance', 0)))}",
-        f"✋ SL : {px(sl)} (risque {risk:.0f} $) · pas de TP",
-        "⏰ Sortie automatique vers 17h55",
-        f"Range de la nuit : {pxr(rg[1])} - {pxr(rg[0])}, cassé par le {'haut' if sig == 1 else 'bas'}",
-        "_Stratégie mécanique : sans vote ni note de Claude._"]))
-
-
-def run_balke(cfg, state, df5):
-    d = balke_cfg(cfg)
-    st = state.setdefault("balke", {"pos": None, "trades": []})
-    if not demo_on(cfg) or not (d["actif"] or st.get("pos")):
-        return
-    now = pd.Timestamp.now(tz="UTC")
-    if not spot_open_mask(pd.DatetimeIndex([now]))[0]:
-        return
-    if st.get("pos"):
-        balke_manage(cfg, state, df5, now)
-        return
-    if not d["actif"] or df5 is None:
-        return
-    day, mn = server_clock(now)
-    if st.get("jour") != str(day):
-        st.update(jour=str(day), faits=[], essais={})
-    h, m_ = map(int, d["entree_des_paris"].split(":"))
-    p = now.tz_convert(PARIS)
-    if day.weekday() > 4 or not (BALKE_RANGE[1] <= mn < BALKE_FIN) or p.hour * 60 + p.minute < h * 60 + m_:
-        return
-    rg = balke_range(df5, day)
-    bid, ask = balke_quote(cfg, state)
-    if rg is None or not bid or not ask:
-        print("Balke : range ou cotation indisponible")
-        return
-    sig = 1 if bid > rg[0] and "A" not in st["faits"] else -1 if bid < rg[1] and "V" not in st["faits"] else 0
-    print(f"Balke : range {rg[1]:.2f} - {rg[0]:.2f} · prix {bid:.2f} · {'signal' if sig else 'attente'}")
-    if sig:
-        balke_open(cfg, state, d, day, sig, rg, now)
-
-
-def run_balke_ftmo(cfg, state, df5):
-    """Range Balke sur le compte FTMO : même stratégie, état et ordres séparés de la démo, limites de perte du bloc `ftmo`."""
-    d, own = balke_cfg(cfg), state.setdefault("balke_ftmo", {"pos": None, "trades": []})
-    if not ftmo_on(cfg) or not (d["ftmo"] or own.get("pos")):
-        return
-    f = ftmo_state(state)
-    view = {"compte": "ftmo", "balke": own, "demo": f, "ftmo": f}
-    c = dict(cfg, demo=dict(ftmo_cfg(cfg)), balke=dict(cfg.get("balke") or {}, lot=d["lot_ftmo"], actif=bool(d["ftmo"])))
-    with ftmo_account_env():
-        run_balke(c, view, df5)
-
-
-def balke_status(cfg, state):
-    """Réponse à /balke : démo, puis FTMO."""
-    d = balke_cfg(cfg)
-    out = balke_etat(d, state.get("balke") or {}, "démo", d["actif"], d["lot"])
-    if demo_on(cfg):
-        out += "\n" + "\n".join(res_lignes(cfg, "demo", kinds=("balke",)))
-    if ftmo_on(cfg):
-        out += "\n\n" + balke_etat(d, state.get("balke_ftmo") or {}, "FTMO", d["ftmo"], d["lot_ftmo"])
-        out += "\n" + "\n".join(res_lignes(cfg, "ftmo", kinds=("balke",)))
+def etat_limites(cfg, state, c, info):
+    """Pertes en cours et raison d'un arrêt des nouveaux trades ('' si tout va bien)."""
+    d, s = cconf(cfg, c), reperes(cfg, state, c, info)
+    jour, sem = s["jour"]["solde"] - info["equite"], s["semaine"]["solde"] - info["equite"]
+    out = dict(jour=jour, semaine=sem, total=0.0, stop="", fermer="")
+    if c == "ftmo":
+        out["total"] = float(d["solde_initial"]) - info["equite"]
+        if s.get("objectif"):
+            out["stop"] = f"objectif de {argent(d['objectif'])} atteint, le bot ne trade plus sur FTMO"
+        elif out["total"] >= d["limite_totale"]:
+            out["fermer"] = f"perte totale de {argent(out['total'])}"
+        elif sem >= d["stop_semaine"] or s["semaine"].get("stop"):
+            out["fermer" if sem >= d["stop_semaine"] else "stop"] = f"stop de la semaine ({argent(d['stop_semaine'])})"
+        elif jour >= d["fermeture_jour"]:
+            out["fermer"] = f"perte du jour de {argent(jour)}"
+        elif jour >= d["stop_jour"] or s["jour"].get("stop"):
+            out["stop"] = f"stop du jour ({argent(d['stop_jour'])})"
+    elif c == "live":
+        pj, ps = 100 * jour / max(s["jour"]["solde"], 1e-9), 100 * sem / max(s["semaine"]["solde"], 1e-9)
+        out.update(pj=pj, ps=ps, pt=100 * (1 - info["equite"] / max(s["sommet"], 1e-9)))
+        if out["pt"] >= d["arret_total"]:
+            out["fermer"] = f"perte de {out['pt']:.0f} % depuis ton plus haut"
+        elif ps >= d["stop_semaine"] or s["semaine"].get("stop"):
+            out["fermer" if ps >= d["stop_semaine"] else "stop"] = f"stop de la semaine (-{d['stop_semaine']:g} %)"
+        elif pj >= d["fermeture_jour"]:
+            out["fermer"] = f"perte du jour de {pj:.1f} %"
+        elif pj >= d["stop_jour"] or s["jour"].get("stop"):
+            out["stop"] = f"stop du jour (-{d['stop_jour']:g} %)"
+    if out["stop"].startswith("stop du jour"):
+        s["jour"]["stop"] = True  # arrêté pour la journée, même si une position remonte ensuite
     return out
 
 
-def balke_etat(d, st, nom, actif, lot):
-    tr, pos = st.get("trades") or [], st.get("pos")
-    tot = sum(t["gain"] * t["lot"] * t["contrat"] for t in tr)
-    win = sum(t["gain"] > 0 for t in tr)
-    tot_r = sum(t["gain"] / t["risque"] for t in tr if t.get("risque"))
-    lines = [f"📦 *Range Balke* · {nom} · {'✅ actif' if actif else '❌ arrêté'} · 1 × {lot:g} lot · SL {d['sl_pct']:g} %",
-             (f"En cours : {'BUY' if pos['dir'] == 1 else 'SELL'} à {px(pos['entree'])} · SL {px(pos['sl'])}" if pos else "Aucun trade en cours"),
-             f"Terminés : {len(tr)}" + (f" · {win} gagnants ({100 * win / len(tr):.0f} %) · {usd(tot)} · {rtxt(tot_r)} hors frais (estimé)" if tr else "")]
-    return "\n".join(lines)
+def refus_limites(cfg, state, c, info, perte):
+    """Raison du refus d'un nouveau trade qui perdrait `perte` au SL, ou ''."""
+    if not info["ordres"]:
+        return "le trading est désactivé sur ce compte"
+    e = etat_limites(cfg, state, c, info)
+    if e["fermer"] or e["stop"]:
+        return e["fermer"] or e["stop"]
+    if c != "ftmo":
+        return ""
+    d = cconf(cfg, c)
+    pire = risque_ouvert(state, c, info) + perte
+    if e["jour"] + pire > d["limite_jour"]:
+        return f"il pourrait dépasser la limite du jour ({argent(d['limite_jour'])})"
+    if e["total"] + pire > d["limite_totale"]:
+        return f"il pourrait dépasser la perte totale ({argent(d['limite_totale'])})"
+    return ""
 
 
-# ───────────────────────────── Nasdaq (US100) : 3 stratégies, démo et FTMO ─────────────────────────────
-# Bougies et prix lus chez le broker (Brokersocket). Heure serveur = New York + 7 h. Réglages : bloc "nasdaq" de config.json.
-# - repli : achat à 8h (Paris) si la veille a clôturé dans les 20 % les plus bas de sa bougie ; sortie à 8h après une clôture
-#   dans la moitié haute ; SL 1,5 ATR journalier.
-# - volatilite (L. Williams) : le prix s'écarte de l'ouverture du jour de la moitié du range de la veille ; SL à l'ouverture du jour.
-# - ouverture : cassure du range 9h30-10h00 de New York ; SL de l'autre côté du range ; sortie 15h40.
-# Tous les signaux sont exécutés, comme au test : exiger 5/5 ne laissait presque plus de trades. Le vote /5 et la note de Claude /10
-# sont calculés, affichés et enregistrés pour chaque trade, sans le bloquer.
-NAS_DEFAULTS = {"actif": False, "ftmo": False, "note_claude": True, "palier_usd": 2000, "palier_ftmo_usd": 10000,
-                "lot_par_palier": {"repli": 0.10, "volatilite": 0.05, "ouverture": 0.05}, "max_lots": 10.0, "essais_max": 3}
-NAS_NOM = {"repli": "Achat sur repli", "volatilite": "Cassure de volatilité (Williams)", "ouverture": "Cassure des 30 min d'ouverture"}
-NAS_CODE = {"repli": "RP", "volatilite": "VO", "ouverture": "OU"}
-NAS_SORTIE = {"repli": "à 8h, après une clôture journalière dans la moitié haute de la bougie", "volatilite": "vers 22h",
-              "ouverture": "vers 21h40"}
-NAS_REGLE = {
-    "repli": "achat d'un repli : la veille a clôturé dans les 20 % les plus bas de sa bougie. Trade de retour, souvent contre la tendance courte : "
-             "c'est normal que plusieurs votes de tendance soient contre lui.",
-    "volatilite": "cassure : le prix s'est écarté de l'ouverture du jour d'au moins la moitié du range de la veille. SL à l'ouverture du jour, sortie le soir.",
-    "ouverture": "cassure du plus haut ou du plus bas des 30 premières minutes de New York. SL de l'autre côté de ce range, sortie avant la clôture."}
-# Test sur US100, 21/12/2021 - 27/11/2026, spread et swap compris : (trades, % gagnants, résultat moyen en R) ; puis par vote /5.
-NAS_STATS = {
-    'repli': dict(tout=(198, 65, 0.12), votes={0: (48, 56, 0.06), 1: (36, 69, 0.14), 2: (54, 65, 0.12), 3: (36, 72, 0.16), 4: (20, 70, 0.12), 5: (4, 50, 0.09)}),
-    'volatilite': dict(tout=(856, 50, 0.07), votes={0: (98, 48, 0.05), 1: (179, 50, 0.1), 2: (149, 58, 0.19), 3: (152, 48, 0.02), 4: (194, 52, 0.07), 5: (84, 43, -0.11)}),
-    'ouverture': dict(tout=(1537, 50, 0.04), votes={0: (220, 42, 0.01), 1: (321, 48, 0.04), 2: (250, 52, 0.04), 3: (278, 52, 0.01), 4: (330, 52, 0.12), 5: (136, 50, -0.02)}),
-}
-NAS_FIN = {"volatilite": 23 * 60, "ouverture": 22 * 60 + 40}  # minutes, heure serveur
-NAS_PREFIXES = ("US100.CASH", "NAS100", "US100", "USTEC", "USTECH", "NDX100")
+def taille(cfg, state, c, code, dist, marche, spec, info, spread=0.0, n_max=1):
+    """(nombre de positions, lot de chacune, perte totale au SL). 0 position si même le plus petit lot dépasse le risque."""
+    d = cconf(cfg, c)
+    r = float(d["risques"].get(code) or 0)
+    if r <= 0 or dist <= 0:
+        return 0, 0.0, 0.0
+    if d["unite"] == "pct":
+        r = r / 100 * info["solde"]
+        sommet = float(cstate(state, c).get("sommet") or 0)
+        if d.get("frein") and info["solde"] < sommet * (1 - d["frein"] / 100):
+            r /= 2  # lot divisé par 2 tant que le solde est nettement sous son plus haut
+    pas = float(spec.get("volume_step") or 0.01)
+    mini = max(float(spec.get("volume_min") or pas), pas)
+    maxi = min(float(spec.get("volume_max") or 1e9), float(d["lots_max"][marche]))
+    un = (dist + max(spread, FRAIS[marche])) * valeur_point(spec, info)  # perte de 1 lot
+    n = min(n_max, int(r / (un * mini) + 1e-9))
+    if n < 1:
+        return 0, 0.0, un * mini
+    lot = round(min(np.floor(r / n / un / pas + 1e-9) * pas, maxi), 4)
+    return n, float(lot), n * lot * un
 
 
-def nas_cfg(cfg):
-    d = {**NAS_DEFAULTS, **(cfg.get("nasdaq") or {})}
-    d["lot_par_palier"] = {**NAS_DEFAULTS["lot_par_palier"], **(d.get("lot_par_palier") or {})}
-    return d
+# ── ordres ──
+def ordre(sym, sg, lot, sl, tp, tag, cle):
+    """Ordre au marché avec SL (et TP). Retourne l'identifiant et le prix, ou lève DemoError si l'issue n'est pas sûre."""
+    corps = dict(symbol=sym, type="buy" if sg == 1 else "sell", volume=lot, sl=sl, comment=tag)
+    if tp:
+        corps["tp"] = tp
+    res = bs_call("POST", "/orders", corps, key=cle) or {}
+    r = res.get("result") or {}
+    if res.get("state") not in ("completed", "placed", "partial") or not (r.get("position") or r.get("order")):
+        err = DemoError(f"ordre refusé ou non confirmé ({res.get('state', '?')} {res.get('message', '')})".replace(" )", ")"))
+        err.refus = res.get("state") in ("rejected", "not_sent", "not_executed")
+        raise err
+    return str(r.get("position") or r.get("order")), float(r.get("price") or 0)
 
 
-def nas_state(state):
-    n = state.setdefault("nasdaq", {})
-    for k, v in (("symboles", {}), ("faits", []), ("attente", []), ("comptes", {}), ("trades", [])):
-        n.setdefault(k, v)
-    for c in ("demo", "ftmo"):
-        n["comptes"].setdefault(c, {})
-    return n
+def deplacer_sl(pid, sl, tp):
+    res = bs_call("PATCH", f"/positions/{pid}", dict(sl=sl, tp=tp or 0), key=f"sl-{pid}-{sl}-{int(time.time() // 60)}") or {}
+    if res.get("state") not in ("completed", "placed", "partial"):
+        raise DemoError(f"SL non déplacé ({res.get('state', '?')} {res.get('message', '')})")
 
 
-def nas_comptes(cfg):
-    """Comptes sur lesquels le Nasdaq est exécuté."""
-    d = nas_cfg(cfg)
-    return [c for c, ok in (("demo", d["actif"] and demo_on(cfg)), ("ftmo", d["actif"] and d["ftmo"] and ftmo_on(cfg))) if ok]
+def fermer(pid, volume):
+    """Ferme une position. La clé change à chaque minute : un refus passé ne bloque pas l'essai suivant."""
+    res = bs_call("POST", f"/positions/{pid}/close", dict(volume=volume), key=f"close-{pid}-{int(time.time() // 60)}") or {}
+    if res.get("state") not in ("completed", "placed", "partial"):
+        raise DemoError(f"position {pid} pas encore fermée ({res.get('state', '?')} {res.get('message', '')})")
+    return float((res.get("result") or {}).get("price") or 0)
 
 
-def nas_env(compte):
-    return ftmo_account_env() if compte == "ftmo" else contextlib.nullcontext()
+def fermer_tout(state, c):
+    """Ferme toutes les positions ouvertes par le bot sur ce compte (jamais tes trades à la main). Retourne (fermées, échecs)."""
+    ok, ko = 0, 0
+    for p in _positions():
+        if p["comment"].startswith(COMPTES[c]["tag"]):
+            try:
+                fermer(p["id"], p["volume"])
+                s = cstate(state, c)
+                s["proteges"] = (s.get("proteges", []) + [p["id"]])[-60:]
+                ok += 1
+            except DemoError as e:
+                ko += 1
+                print(f"{c} : {e}")
+    return ok, ko
 
 
-def nas_symbol(n, compte):
-    """Nom exact du Nasdaq au comptant chez ce broker (NAS100.s, US100.cash…), jamais le contrat à terme."""
-    if compte in n["symboles"]:
-        return n["symboles"][compte]
-    names = [str(s) for s in (mapi({}, "GET", "/symbols") or [])]
-    for pre in NAS_PREFIXES:
-        found = sorted((s for s in names if s.upper().startswith(pre) and "FT" not in s.upper()[len(pre):] and "FUT" not in s.upper()), key=len)
-        if found:
-            n["symboles"][compte] = found[0]
-            return found[0]
-    raise DemoError("Nasdaq introuvable chez le broker")
+def encore_ouvert(state, c):
+    """Vrai si le bot suit encore des positions sur ce compte."""
+    return any(moteur_state(state)["pos"][c].values()) or any(not t.get("fini") for t in cstate(state, c)["trades"].values())
 
 
-def nas_bars(sym, tf, count):
+def garde(cfg, state, c):
+    """À chaque passage : ferme tout si une limite de perte est atteinte, ou si l'objectif FTMO est atteint."""
+    if c == "demo" or not (compte_actif(cfg, state, c) or (compte_on(cfg, c) and encore_ouvert(state, c))):
+        return
+    d, s, m = cconf(cfg, c), cstate(state, c), COMPTES[c]
+    try:
+        with compte_env(c):
+            info = lire_compte(c)
+            s["echecs"] = 0
+            e = etat_limites(cfg, state, c, info)
+            if c == "ftmo" and not s.get("objectif") and info["equite"] >= float(d["objectif"]):
+                miennes = [p for p in _positions() if p["comment"].startswith(m["tag"])]
+                if miennes and info["equite"] < float(d["objectif"]) + 3 * len(miennes) and info["solde"] < float(d["objectif"]):
+                    return  # petite marge pour que l'objectif reste atteint après la fermeture
+                ok, ko = fermer_tout(state, c)
+                time.sleep(3 if ok else 0)
+                info = lire_compte(c)
+                if not ko and info["solde"] >= float(d["objectif"]):
+                    s["objectif"] = pd.Timestamp.now(tz=PARIS).strftime("%d/%m/%Y")
+                    send(f"🏁🏆 *OBJECTIF FTMO ATTEINT* : solde {argent(info['solde'])}\nToutes les positions du bot sont fermées et il ne prend plus "
+                         "aucun trade sur FTMO.\n👉 Vérifie dans ton espace FTMO que tu as bien 4 jours de trading minimum.")
+                return
+            if not e["fermer"]:
+                return
+            if e["fermer"].startswith("stop de la semaine"):
+                s["semaine"]["stop"] = True
+            s["jour"]["stop"] = True
+            ok, ko = fermer_tout(state, c)
+        eteint = c == "live" and e["fermer"].startswith("perte de ")
+        if eteint and not ko:
+            s["allume"] = False
+        cle = f"{s['semaine' if 'semaine' in e['fermer'] else 'jour']['date']} {e['fermer'][:14]}"
+        if ok or ko or s.get("garde_dite") != cle:
+            s["garde_dite"] = cle
+            send(f"⛔ {m['titre']} : *protection déclenchée* ({e['fermer']}).\n{ok} position(s) fermée(s)"
+                 + (f", ⚠️ {ko} pas encore fermée(s), je réessaie au prochain passage" if ko else "") + ".\n"
+                 + ("Le compte live est éteint : à toi de le rallumer si tu le veux (💼 Compte live)." if eteint else
+                    "Les nouveaux trades reprennent lundi." if "semaine" in e["fermer"] else "Les nouveaux trades sont arrêtés pour aujourd'hui."))
+    except DemoError as e:
+        s["echecs"] = s.get("echecs", 0) + 1
+        print(f"{m['nom']} : surveillance impossible ({e}), échec {s['echecs']}")
+        if s["echecs"] == 3:  # un seul message, et seulement si la panne dure
+            send(f"⚠️ {m['titre']} : surveillance des limites impossible ({str(e)[:150]}). Vérifie ton compte dans MT5.")
+
+
+# ── or 5/5 : Confluence 30m et Tendance H1, de 1 à 4 positions ──
+CODE_OR = {("confluence", "30m"): "C3", ("tendance", "1h"): "T1"}
+
+
+def code_or(tf, method):
+    """Risque utilisé pour un trade or ; les autres (anciens trades, bouton) prennent celui de Confluence."""
+    return CODE_OR.get((method, tf), "C3")
+
+
+def ref_trade(tid):
+    n = tid.split("|")
+    return f"{n[0]} · {METHOD_LABEL.get(n[1], 'Confluence Pro') if len(n) == 3 else 'Confluence Pro'} du {hhmm(pd.Timestamp(n[-1]))}"
+
+
+def fait(c, tid):
+    return bool(DEMO["state"] and tid in cstate(DEMO["state"], c)["trades"])
+
+
+def plan_or(cfg, state, c, t, tf, info, spec, bid, ask):
+    """Ce que le compte prendrait maintenant : (positions, lot, perte au SL, raison du refus ou '')."""
+    d, sg = cconf(cfg, c), t["dir"]
+    prix = ask if sg == 1 else bid
+    dist = (prix - t["stop"]) * sg
+    if dist <= 0:
+        return 0, 0.0, 0.0, f"le prix ({px(prix)}) est déjà au-delà du SL"
+    if (t["tp1"] - prix) * sg <= 0 or (prix - t["entry"]) * sg > d["ecart_max_r"] * t["risk"]:
+        return 0, 0.0, 0.0, f"le prix ({px(prix)}) est déjà parti vers le TP1"
+    n, lot, perte = taille(cfg, state, c, code_or(tf, method_of(t)), dist, "or", spec, info, ask - bid, int(d["positions"]))
+    if not n:
+        return 0, 0.0, perte, f"SL trop loin : le plus petit lot perdrait {argent(perte, info)}"
+    return n, lot, perte, refus_limites(cfg, state, c, info, perte)
+
+
+def executer(cfg, state, c, tid, mode):
+    """Passe le trade or `tid` sur un compte, seulement si ses limites restent respectées. Retourne le message Telegram."""
+    m, d, s = COMPTES[c], cconf(cfg, c), cstate(state, c)
+    if tid.startswith("TEST"):
+        return f"🧪 Bouton {m['icone']} {m['nom']} OK : test, aucun ordre passé.\n\n" + statut(cfg, state, c)
+    if not compte_on(cfg, c):
+        return f"⚠️ {m['titre']} : compte non relié."
+    if not compte_actif(cfg, state, c):
+        return "💼 *Compte live éteint* : aucun ordre passé. Appuie sur « 💼 Compte live » puis « Activer »."
+    ref, trades = ref_trade(tid), s["trades"]
+    if tid in trades:
+        return f"ℹ️ {m['titre']} · {ref} : déjà exécuté."
+    st = state.get("suivis", {}).get(tid)
+    if not st:
+        return f"🚫 {m['titre']} · {ref} : trade terminé ou introuvable."
+    t = _trade_from_json(st["trade"])
+    if t["hit1"]:
+        return f"🚫 {m['titre']} · {ref} : TP1 déjà touché, trop tard."
+    if pd.Timestamp.now(tz="UTC") - t["opened"] > pd.Timedelta(minutes=d["age_max_minutes"]):
+        return f"🚫 {m['titre']} · {ref} : signal trop vieux."
+    pos, lot, prix, sg = [], 0.0, 0.0, t["dir"]
+    chiffres, sl = 2, t["stop"]
+    try:
+        with compte_env(c):
+            info = lire_compte(c)
+            sym, spec = fiche(state, c, "or")
+            bid, ask = cotation(sym)
+            prix, chiffres = ask if sg == 1 else bid, int(spec.get("digits") or 2)
+            sl = round(t["stop"], chiffres)
+            tag = f"{m['tag']}{zlib.crc32(tid.encode()):08x}"
+            if any(tag in p["comment"] for p in _positions()):
+                return f"ℹ️ {m['titre']} · {ref} : déjà ouvert."
+            n, lot, perte, why = plan_or(cfg, state, c, t, st["tf"], info, spec, bid, ask)
+            if why:
+                return f"⛔ {m['titre']} · {ref} non pris : {why}."
+            tps = [t["tp1"], t["tp2"], t["tp3"] if t.get("has_tp3", True) else t["tp2"], t["entry"] + sg * float(d["tp4_r"]) * t["risk"]][:n]
+            for k, tp in enumerate(tps):
+                tp = round(tp, chiffres)
+                pid, _ = ordre(sym, sg, lot, sl, tp, f"{tag} {k + 1}/{n}", f"{tag}-{k + 1}-{n}")
+                pos.append(dict(id=pid, tp=tp, **({"sl_apres_tp3": round(t["tp2"], chiffres)} if k == 3 else {})))
+    except DemoError as e:
+        if pos:
+            trades[tid] = dict(mode=mode, t=pd.Timestamp.now(tz="UTC").isoformat(), dir=sg, lots=lot, price=prix, positions=pos, digits=chiffres, sl=sl,
+                               vp=valeur_point(spec, info))
+        return f"⚠️ {m['titre']} · {ref} : {str(e)[:200]}" + (f" ({len(pos)} position(s) passée(s) avant l'erreur)" if pos else " · vérifie ton compte")
+    trades[tid] = dict(mode=mode, t=pd.Timestamp.now(tz="UTC").isoformat(), dir=sg, lots=lot, price=prix, sym=sym, positions=pos, digits=chiffres, sl=sl,
+                       vp=valeur_point(spec, info))
+    return "\n".join([
+        f"{m['icone']} *Exécuté sur {m['nom']}* · {'automatique' if mode == 'auto' else 'depuis le bouton'}",
+        f"{'🟢 BUY' if sg == 1 else '🔴 SELL'} {sym.replace('_', ' ')} · {n} × {lot_txt(lot)} lot à {px(prix)}",
+        f"✋ SL : {pxr(sl)} · 🎯 TP : " + " / ".join(pxr(p["tp"]) for p in pos),
+        f"Risque au SL : {argent(perte, info)} · solde {argent(info['solde'], info)}", f"_{ref}_"])
+
+
+AUTO_BLOCKED = ("NUIT", "NEWS", "RISQUE", "TM", "STOP")  # nuit, annonce ou risque : jamais en automatique
+
+
+def executer_auto(cfg, state, tid, t, dec):
+    """Trade or qui vient d'être enregistré : exécuté sur tous les comptes actifs si 5/5 (ou note Claude dans `auto_niveaux`)."""
+    if dec in AUTO_BLOCKED:
+        return
+    votes = sum(bool(v) for v in (t.get("votes") or []))
+    for c in COMPTES:
+        d = cconf(cfg, c)
+        if compte_actif(cfg, state, c) and d["auto"] and (votes >= int(d["auto_votes"]) or dec in d["auto_niveaux"]):
+            try:
+                msg = executer(cfg, state, c, tid, "auto")
+            except Exception as e:  # noqa: BLE001
+                msg = f"⚠️ {COMPTES[c]['titre']} : exécution impossible ({str(e)[:150]}). Vérifie ton compte."
+            print(f"{c} : " + msg.replace("*", "").split("\n")[0])
+            send(msg)
+
+
+def suivre(cfg, state, tid, ev):
+    """Même suivi que le bot sur chaque compte : break-even après TP1, SL au TP1 après TP2, fermeture à la fin du trade."""
+    for c in COMPTES:
+        tr = cstate(state, c)["trades"].get(tid)
+        if not tr or tr.get("fini") or not compte_on(cfg, c):
+            continue
+        nom = f"{COMPTES[c]['icone']} {COMPTES[c]['nom']}"
+        try:
+            with compte_env(c):
+                lire_compte(c)
+                ouvertes = {p["id"]: p for p in _positions()}
+                miennes = [p for p in tr["positions"] if p["id"] in ouvertes]
+                if ev["type"] in ("tp1", "tp2") and ev.get("new_stop"):
+                    sl, ok = round(ev["new_stop"][0], tr.get("digits", 2)), 0
+                    for p in miennes:
+                        try:
+                            deplacer_sl(p["id"], sl, p["tp"])
+                            ok += 1
+                        except DemoError as e:
+                            print(f"{c} : {e}")
+                    if miennes:
+                        send(f"{nom} : SL déplacé à {pxr(sl)} sur {ok} position(s) encore ouverte(s)."
+                             + (f" ⚠️ {len(miennes) - ok} refusée(s) : vérifie dans MT5." if ok < len(miennes) else ""))
+                elif ev["type"] == "exit":
+                    if ev.get("kind") == "tp3":  # la 4e position continue vers TP4, SL au TP2 ; si refusé, elle est fermée comme les autres
+                        for p in [p for p in miennes if p.get("sl_apres_tp3")]:
+                            try:
+                                deplacer_sl(p["id"], p["sl_apres_tp3"], p["tp"])
+                                miennes.remove(p)
+                                send(f"{nom} : TP3 touché, la 4e position continue vers {pxr(p['tp'])} (SL à {pxr(p['sl_apres_tp3'])}).")
+                            except DemoError as e:
+                                print(f"{c} : 4e position non gardée ({e})")
+                    ok = 0
+                    for p in miennes:
+                        try:
+                            fermer(p["id"], ouvertes[p["id"]]["volume"])
+                            ok += 1
+                        except DemoError as e:
+                            print(f"{c} : {e}")
+                    tr["fini"] = True
+                    if miennes:
+                        send(f"{nom} : trade terminé pour le bot, {ok} position(s) fermée(s)."
+                             + (f" ⚠️ {len(miennes) - ok} non fermée(s) : elles gardent leur SL et leur TP." if ok < len(miennes) else ""))
+        except DemoError as e:
+            print(f"{c} : suivi impossible ({e})")
+            if ev["type"] in ("tp1", "tp2") and ev.get("new_stop"):
+                send(f"⚠️ {nom} : SL non déplacé ({str(e)[:100]}). Mets-le à {pxr(ev['new_stop'][0])} dans MT5.")
+
+
+# ── compte live : boutons d'activation ──
+AIDE_LIVE = "\n".join([
+    "💼 *Compte live : pas encore relié*", "",
+    "1️⃣ Va sur brokersocket.com → Accounts → Connect account → MT5.",
+    "2️⃣ Tape toi-même le numéro, le mot de passe et le serveur de ton compte PU Prime. Ne les envoie jamais ici ni à Claude.",
+    "3️⃣ Copie l'identifiant du compte (Account ID) donné par Brokersocket.",
+    "4️⃣ GitHub → dépôt du bot → Settings → Secrets and variables → Actions → New repository secret : nom LIVE\\_ACCOUNT\\_ID, valeur : l'identifiant.",
+    "5️⃣ Attends 5 minutes, appuie sur 💼 Compte live, vérifie le solde, puis « Activer ».", "",
+    "Tant que tu n'as pas activé, le bot ne passe aucun ordre sur ce compte."])
+
+
+def bouton(texte, data):
+    return [{"text": texte, "callback_data": data}]
+
+
+def live_message(cfg, state):
+    """(texte, boutons) de « 💼 Compte live »."""
+    if not compte_on(cfg, "live"):
+        return AIDE_LIVE, None
+    on = live_allume(state)
+    try:
+        with compte_env("live"):
+            info = lire_compte("live")
+            lignes = [f"Serveur : {info['serveur']} · levier 1:{info['levier']}",
+                      f"Devise : {info['devise']}" + (" (compte Cent : 100 = 1 $)" if est_cent(info) else " (compte standard)")]
+            for marche, codes in (("or", ("C3", "T1")), ("nas", ("RP", "R4", "ST"))):
+                sym, spec = fiche(state, "live", marche)
+                vp, mini = valeur_point(spec, info), float(spec.get("volume_min") or 0.01)
+                r = [f"{NOMS_STRAT[k]} {argent(cconf(cfg, 'live')['risques'].get(k, 0) / 100 * info['solde'], info)}" for k in codes]
+                lignes.append(f"• {sym.replace('_', ' ')} : 1 lot gagne ou perd {argent(vp, info)} par {'$' if marche == 'or' else 'point'} de mouvement"
+                              f"\n   risque par signal : " + " · ".join(r))
+                if marche == "or" and taille(cfg, state, "live", "C3", 26, marche, spec, info)[0] < 1:  # 26 $ : SL habituel de Confluence 30m
+                    lignes.append(f"   ⚠️ Solde trop petit pour l'or : avec un SL de 26 $, le plus petit lot perd {argent(vp * mini * 26, info)}. "
+                                  "Un compte *Cent* règle ce problème.")
+    except DemoError as e:
+        return f"⚠️ 💼 *Compte live* : {str(e)[:250]}", {"inline_keyboard": [bouton("⏸ Éteindre", "l|off")]} if on else None
+    txt = statut(cfg, state, "live") + "\n\n" + "\n".join(lignes)
+    if on:
+        return txt, {"inline_keyboard": [bouton("⏸ Éteindre (garder les positions)", "l|off"), bouton("🛑 Éteindre et tout fermer", "l|stop")]}
+    return txt + "\n\n_Éteint : aucun ordre ne part._", {"inline_keyboard": [bouton("▶️ Activer le compte live", "l|on")]}
+
+
+def live_action(cfg, state, action):
+    """Boutons du compte live. L'activation demande toujours une 2e confirmation, valable 10 minutes."""
+    s, now = cstate(state, "live"), time.time()
+    if action in ("on", "oui") and not compte_on(cfg, "live"):
+        return AIDE_LIVE, None
+    if action == "on":
+        s["demande"] = now
+        d = cconf(cfg, "live")
+        return "\n".join(["⚠️ *Argent réel : tu confirmes ?*", "",
+                          "Le bot passera tout seul, sur ton vrai compte, les trades or 5/5 et les stratégies Nasdaq choisies.",
+                          f"Arrêts : -{d['stop_jour']:g} % sur la journée, -{d['stop_semaine']:g} % sur la semaine, -{d['arret_total']:g} % depuis le plus haut.",
+                          "Ces arrêts limitent les pertes, ils ne les empêchent pas : un gap peut faire perdre plus que le SL.",
+                          "N'y laisse que de l'argent que tu peux perdre en entier."]), {
+            "inline_keyboard": [bouton("✅ Oui, activer", "l|oui"), bouton("❌ Annuler", "l|non")]}
+    if action == "oui":
+        if now - float(s.get("demande") or 0) > 600:
+            return "⏱️ Confirmation trop ancienne : rouvre « 💼 Compte live ».", None
+        s.pop("demande", None)
+        try:
+            with compte_env("live"):
+                info = lire_compte("live")
+        except DemoError as e:
+            return f"⚠️ Activation impossible : {str(e)[:250]}", None
+        for k in ("jour", "semaine", "sommet"):
+            s.pop(k, None)
+        s.update(allume=True, empreinte=empreinte("live"), depuis=pd.Timestamp.now(tz=PARIS).strftime("%d/%m/%Y %H:%M"), depart=info["solde"])
+        reperes(cfg, state, "live", info)
+        return f"▶️ *Compte live activé* · solde {argent(info['solde'], info)}\nLe prochain signal valable sera pris automatiquement.", None
+    if action == "off":
+        s["allume"] = False
+        return "⏸ *Compte live éteint* : aucun nouveau trade. Les positions ouvertes gardent leur SL, et le bot les ferme comme prévu.", None
+    if action == "stop":
+        s["allume"] = False
+        try:
+            with compte_env("live"):
+                ok, ko = fermer_tout(state, "live")
+        except DemoError as e:
+            return f"⏸ Compte live éteint, mais ⚠️ fermeture impossible ({str(e)[:150]}) : ferme tes positions dans MT5.", None
+        return f"🛑 *Compte live éteint* · {ok} position(s) fermée(s)" + (f" · ⚠️ {ko} non fermée(s) : ferme-les dans MT5" if ko else ""), None
+    s.pop("demande", None)
+    return "❌ Annulé : le compte live reste éteint.", None
+
+
+def controle_live(cfg, state):
+    """Sécurité : si le gain affiché par le broker ne correspond pas au calcul du lot, tout est fermé et le live s'éteint."""
+    if not live_allume(state) or not compte_on(cfg, "live") or cstate(state, "live").get("lot_verifie") == empreinte("live"):
+        return
+    with compte_env("live"):
+        info = lire_compte("live")
+        for p in _positions():
+            if not p["comment"].startswith("LV") or p["profit"] is None or not p["prix"]:
+                continue
+            ecart = (float(p["prix"]) - float(p["openPrice"])) * (1 if "BUY" in p["type"] else -1)
+            if abs(ecart) < 0.0004 * float(p["openPrice"]):
+                continue  # mouvement trop petit pour comparer
+            prevu = ecart * p["volume"] * valeur_point(bs_call("GET", f"/symbols/{urllib.parse.quote(p['symbol'])}") or {}, info)
+            if abs(prevu) < 3 * (0.01 if not est_cent(info) else 1):
+                continue
+            if not 0.6 < float(p["profit"]) / prevu < 1.6:
+                cstate(state, "live")["allume"] = False
+                ok, ko = fermer_tout(state, "live")
+                send(f"🛑 *Compte live éteint par sécurité* : le broker affiche {argent(p['profit'], info, True)} là où le bot calcule {argent(prevu, info, True)}.\n"
+                     f"{ok} position(s) fermée(s)" + (f", ⚠️ {ko} à fermer dans MT5" if ko else "") + ". Envoie ce message à Claude.")
+                return
+            cstate(state, "live")["lot_verifie"] = empreinte("live")
+            return
+
+
+def statut(cfg, state, c):
+    """Réponse à /demo, /ftmo et /live."""
+    m, d = COMPTES[c], cconf(cfg, c)
+    if not compte_on(cfg, c):
+        return AIDE_LIVE if c == "live" else f"{m['titre']} : *désactivé* (bloc comptes de config.json et secret {m['env'][0]})".replace("_", "\\_") + "."
+    try:
+        with compte_env(c):
+            info = lire_compte(c)
+            pos = _positions()
+    except DemoError as e:
+        return f"⚠️ {m['titre']} : {str(e)[:250]}"
+    etat = "" if c != "live" else (" · ▶️ ACTIF" if live_allume(state) else " · ⏸ ÉTEINT")
+    out = [f"{m['titre']}{etat}", f"Solde *{argent(info['solde'], info)}* · équité {argent(info['equite'], info)}"]
+    if c != "demo" and (c == "ftmo" or live_allume(state)):
+        e = etat_limites(cfg, state, c, info)
+        if c == "ftmo":
+            reste = float(d["objectif"]) - info["solde"]
+            out.append(f"🎯 Objectif {argent(d['objectif'])}" + (f" · il manque {argent(reste)}" if reste > 0 else " · ✅ atteint"))
+            out.append(f"Perte du jour : {argent(max(e['jour'], 0))} / {argent(d['stop_jour'])} · semaine : {argent(max(e['semaine'], 0))} / {argent(d['stop_semaine'])}")
+        else:
+            out.append(f"Perte du jour : {max(e['pj'], 0):.1f} % / {d['stop_jour']:g} % · semaine : {max(e['ps'], 0):.1f} % / {d['stop_semaine']:g} %")
+        if e["stop"] or e["fermer"]:
+            out.append(f"⛔ Nouveaux trades arrêtés : {e['fermer'] or e['stop']}")
+    out += res_lignes(cfg, c, info)
+    bot_ = [p for p in pos if p["comment"].startswith(m["tag"])]
+    out.append(f"Positions ouvertes : {len(pos)}" + (f" (dont {len(pos) - len(bot_)} à la main)" if len(pos) > len(bot_) else ""))
+    for p in pos[:12]:
+        out.append(f"• {'🟢 BUY' if 'BUY' in p['type'] else '🔴 SELL'} {str(p['symbol']).replace('_', ' ')} {p['volume']:g} · {RES_NOMS.get(res_type(p['comment']), '?')} · "
+                   + (argent(p["profit"], info, True) if p["profit"] is not None else "-"))
+    if len(pos) > 12:
+        out.append(f"… et {len(pos) - 12} autres")
+    return "\n".join(out)
+
+
+# ───────────────────────────── moteur des stratégies mécaniques (or et Nasdaq) ─────────────────────────────
+# Les règles sont dans strategies.py : le backtest et le bot utilisent exactement les mêmes. Ici : lecture des bougies chez le broker,
+# ordres, suivi et messages. Heure serveur MT5 = New York + 7 h. Aucune entrée avant 8h (Paris).
+# Les accords /5 et la note de Claude sont affichés pour information : au test, ils ne trient pas mieux ces stratégies.
+NOMS_STRAT = {"C3": "Confluence 30m", "T1": "Tendance 1h", "NC": "Confluence 1h", **{k: v["nom"] for k, v in strategies.CATALOGUE.items()}}
+MARCHE = {"NC": "nas", **{k: v["marche"] for k, v in strategies.CATALOGUE.items()}}
+TF_STRAT = {"NC": "H1", **{k: v["tf"] for k, v in strategies.CATALOGUE.items()}}
+TITRE_MARCHE = {"or": "OR (XAUUSD)", "nas": "NASDAQ (US100)"}
+TOLERANCE_MIN = 9      # une décision plus vieille que ça n'ouvre plus de trade
+ESSAIS_MIN = 10        # durée des nouveaux essais d'un ordre dont l'issue est inconnue
+# Test 21/12/2021 - 21/12/2026, frais compris, entrée 2 min après la bougie : (trades, % gagnants, résultat moyen en R)
+STATS_STRAT = {
+    "C3": (498, 55, 0.2), "T1": (384, 56, 0.18), "BK": (1419, 50, 0.04), "DO": (399, 55, 0.03), "HB": (926, 51, 0.03),
+    "EM": (397, 23, 0.12), "M2": (327, 15, 0.16), "RE": (172, 47, 0.32), "S4": (131, 42, 0.14), "NC": (316, 51, 0.04),
+    "RP": (198, 64, 0.11), "O5": (1941, 36, 0.05), "OH": (1052, 54, 0.03), "RN": (1861, 34, 0.05), "ST": (2576, 34, 0.05),
+    "IC": (3038, 31, 0.06), "CC": (692, 37, 0.06), "MM": (1281, 20, 0.05), "DN": (327, 56, 0.01), "ZN": (972, 43, 0.01),
+    "R4": (656, 27, 0.2), "IB": (285, 45, 0.08)}
+SORTIES = {
+    "RP": "à 8h, après une clôture journalière dans la moitié haute de la bougie", "ST": "quand le Supertrend se retourne (le SL suit la ligne)",
+    "R4": "vers 22h05 (Paris)", "NC": "TP1 à TP4 (1R à 4R), SL à l'entrée après TP1"}
+REGLE_STRAT = {
+    "RP": "achat d'un repli : la veille a clôturé dans les 20 % les plus bas de sa bougie. Trade de retour, souvent contre la tendance courte : "
+          "c'est normal que plusieurs votes de tendance soient contre lui.",
+    "ST": "suivi de tendance court : le Supertrend (10, 3) vient de se retourner en 15 minutes. Un trade sur trois gagne, les gains viennent des longues tendances.",
+    "R4": "cassure de compression : la dernière bougie 4h était la plus étroite des 7 dernières et le prix en sort. SL de l'autre côté de cette bougie, "
+          "sortie le soir. Un trade sur quatre gagne, mais bien plus que ce qu'il perd."}
+
+
+def moteur_state(state):
+    m = state.setdefault("moteur", {})
+    for k, v in (("vu", {}), ("virt", {}), ("jour", {}), ("cle", {}), ("attente", []), ("trades", []), ("pos", {})):
+        m.setdefault(k, v)
+    for c in COMPTES:
+        m["pos"].setdefault(c, {})
+    return m
+
+
+def server_now(now):
+    return now.tz_convert(NY).tz_localize(None) + pd.Timedelta(hours=7)
+
+
+def bars(sym, tf, count):
     """Bougies du broker, index = heure serveur (sans fuseau). La dernière peut être en formation."""
     rows = bs_call("GET", f"/symbols/{urllib.parse.quote(sym)}/bars?timeframe={tf}&count={count}") or []
     if not rows:
@@ -1804,226 +1401,434 @@ def nas_bars(sym, tf, count):
     return df[~df.index.duplicated(keep="last")].sort_index()
 
 
-def nas_quote(sym):
-    q = mapi({}, "GET", f"/symbols/{urllib.parse.quote(sym)}/current-price") or {}
-    bid, ask = float(q.get("bid") or 0), float(q.get("ask") or 0)
-    if not (5000 < bid <= ask) or ask - bid > 0.001 * bid:
-        raise DemoError(f"cotation {sym} anormale ({bid} / {ask})")
-    return bid, ask
+class Bougies(dict):
+    """Bougies d'un marché, lues à la demande, préparées comme dans le test :
+    bougies terminées seulement ; journées du Nasdaq arrêtées à 16h15 de New York (23h15 serveur)."""
+
+    def __init__(self, sym, marche, srv):
+        super().__init__()
+        self.sym, self.marche, self.srv = sym, marche, srv
+
+    def __missing__(self, tf):
+        duree = pd.Timedelta(minutes=1 if tf == "M1" else strategies.DUREE[tf])
+        d = bars(self.sym, tf, 400 if tf == "D1" else 1000)
+        if tf == "M5":
+            self.derniere = d.index[-1]
+        if tf == "D1":
+            d = d[(d.index.dayofweek < 5) & (d.index <= self.srv)]
+            if self.marche == "nas":
+                m5 = self["M5"]
+                g = m5.groupby(m5.index.normalize())
+                for j, w in g:  # journées entières connues en 5 minutes
+                    if j in d.index and j < self.srv.normalize() and len(w) >= 200 and w.index[0].hour <= 1:
+                        d.loc[j, ["High", "Low", "Close"]] = [w["High"].max(), w["Low"].min(), w["Close"].iloc[-1]]
+        else:
+            d = d[d.index + duree <= self.srv]
+            if self.marche == "nas" and tf in ("M1", "M5", "M15", "M30"):
+                d = d[d.index.hour * 60 + d.index.minute < 1395]
+        self[tf] = d
+        return d
 
 
-def nas_clock(now):
-    """(date serveur, minutes serveur, heure de Paris)."""
-    day, mn = server_clock(now)
-    return day, mn, now.tz_convert(PARIS).hour
-
-
-def nas_fresh(m5, now):
-    """Vrai si le marché cote : dernière bougie 5m ouverte il y a moins de 15 min (l'heure du broker peut être décalée d'1 h l'été)."""
-    s = now.tz_convert(NY).tz_localize(None) + pd.Timedelta(hours=7)
-    late = (s - m5.index[-1]).total_seconds() / 60
-    return any(-2 <= late + k <= 15 for k in (0, 60, -60))
-
-
-def nas_jour(d1, m5, day):
-    """Bougies journalières, avec la dernière journée terminée arrêtée à 16h15 de New York comme dans le test."""
-    old = d1.index[d1.index.date < day]
-    if len(old):
-        k = m5.index.hour * 60 + m5.index.minute
-        w = m5[(m5.index.date == old[-1].date()) & (k < 23 * 60 + 15)]
-        if len(w) >= 200 and w.index[0].hour <= 1:  # journée entière disponible en 5 minutes
-            d1 = d1.copy()
-            d1.loc[old[-1], ["High", "Low", "Close"]] = [w["High"].max(), w["Low"].min(), w["Close"].iloc[-1]]
-    return d1
-
-
-def nas_ibs(d1, day):
-    """Position de la clôture de la dernière journée terminée dans sa bougie : 0 = tout en bas, 1 = tout en haut."""
-    b = d1[d1.index.date < day].iloc[-1]
-    return (b["Close"] - b["Low"]) / (b["High"] - b["Low"]) if b["High"] > b["Low"] else 0.5
-
-
-def nas_signals(d1, m5, bid, now):
-    """Signaux valables maintenant : dictionnaires strat, dir, risque (distance du SL en points), info."""
-    day, mn, hp = nas_clock(now)
-    old = d1[d1.index.date < day]
-    if day.weekday() > 4 or len(old) < 40:
-        return []
-    prev, out = old.iloc[-1], []
-    if 8 <= hp < 10:
-        ibs = nas_ibs(d1, day)
-        if ibs < 0.2:
-            out.append(dict(strat="repli", dir=1, risque=1.5 * float(rma(true_range(old), 20).iloc[-1]),
-                            info=f"Clôture de la veille dans les {max(ibs * 100, 1):.0f} % les plus bas de sa bougie"))
-    if hp >= 8 and 65 <= mn < 21 * 60:
-        today = d1[d1.index.date == day]
-        half = 0.5 * float(prev["High"] - prev["Low"])
-        if len(today) and half > 0:
-            o0 = float(today["Open"].iloc[0])
-            sg = 1 if bid >= o0 + half else -1 if bid <= o0 - half else 0
-            if sg:
-                out.append(dict(strat="volatilite", dir=sg, risque=abs(bid - o0),
-                                info=f"Écart de {abs(bid - o0):.0f} points avec l'ouverture du jour (seuil {half:.0f})"))
-    if 17 * 60 <= mn < NAS_FIN["ouverture"]:
-        # range 9h30-10h00 de New York = 16h30-17h00 serveur
-        k = m5.index.hour * 60 + m5.index.minute
-        rg = m5[(m5.index.date == day) & (k >= 990) & (k < 1020)]
-        if len(rg) >= 6:
-            hi, lo = float(rg["High"].max()), float(rg["Low"].min())
-            sg = 1 if bid > hi else -1 if bid < lo else 0
-            if sg:
-                out.append(dict(strat="ouverture", dir=sg, risque=abs(bid - (lo if sg == 1 else hi)),
-                                info=f"Range d'ouverture {pxr(lo)} - {pxr(hi)}, cassé par le {'haut' if sg == 1 else 'bas'}"))
-    return [s for s in out if s["risque"] > 0.0005 * bid]
-
-
-def nas_lots(d, compte, strat, balance, spec):
-    """Lot flexible : base de la stratégie × paliers complets du solde. FTMO : palier prudent, au moins une base."""
-    k = max(1, int(balance / float(d["palier_ftmo_usd"]) + 1e-9)) if compte == "ftmo" else int(balance / float(d["palier_usd"]) + 1e-9)
-    contract = float(spec.get("contractSize") or 1)
-    step = float(spec.get("volumeStep") or 0.01)
-    raw = min(k * float(d["lot_par_palier"][strat]) / contract, float(d["max_lots"]), float(spec.get("maxVolume") or 1e9))
-    lots = round(np.floor(raw / step + 1e-9) * step, 4)
-    return (float(lots) if lots >= float(spec.get("minVolume") or step) - 1e-9 else 0.0), contract
-
-
-def nas_refus_ftmo(cfg, state, info, loss):
-    """Mêmes limites que l'or sur FTMO, positions or et Nasdaq comptées ensemble. Raison du refus, ou ''."""
-    f = ftmo_cfg(cfg)
-    day_loss = ftmo_day_loss(ftmo_state(state), info)
-    if loss > f["perte_max_signal_usd"] + 1e-9:
-        return f"SL trop loin ({loss:.0f} $, maximum {f['perte_max_signal_usd']:.0f} $)"
-    if day_loss >= f["stop_jour_usd"]:
-        return f"stop du jour atteint (-{day_loss:.0f} $)"
-    worst = ftmo_open_risk(_positions(), None, None) + loss
-    if day_loss + worst > f["limite_jour_usd"]:
-        return f"il pourrait dépasser la limite du jour ({f['limite_jour_usd']:.0f} $)"
-    if f["solde_initial"] - float(info.get("equity", 0)) + worst > f["limite_totale_usd"]:
-        return f"il pourrait dépasser la perte totale ({f['limite_totale_usd']:.0f} $)"
-    return ""
-
-
-def nas_open(cfg, state, compte, sig, now):
-    """Passe le signal sur un compte. Retourne la ligne du message. Lève DemoError si l'issue de l'ordre n'est pas connue."""
-    d, n = nas_cfg(cfg), nas_state(state)
-    acc, strat, sg = n["comptes"][compte], sig["strat"], sig["dir"]
-    titre = "🏆 *FTMO*" if compte == "ftmo" else "⚡ *Démo*"
-    if acc.get(strat):
-        return f"{titre} : non pris, un trade de cette stratégie est déjà ouvert"
-    tag = ("FT" if compte == "ftmo" else "") + f"NQ{NAS_CODE[strat]} {sig['jour'][2:].replace('-', '')} {'A' if sg == 1 else 'V'}"
-    with nas_env(compte):
-        info = ftmo_account(cfg) if compte == "ftmo" else demo_account(cfg)
-        sym = nas_symbol(n, compte)
-        spec = mapi({}, "GET", f"/symbols/{urllib.parse.quote(sym)}/specification") or {}
-        digits, solde = int(spec.get("digits") or 2), float(info.get("balance", 0))
-        found = [p for p in _positions() if tag in str(p.get("comment", ""))]
-        if not found:
-            bid, ask = nas_quote(sym)
-            lots, contract = nas_lots(d, compte, strat, solde, spec)
-            if compte == "ftmo" and lots:  # SL très éloigné : lot réduit pour rester sous la perte maximale par signal
-                step = float(spec.get("volumeStep") or 0.01)
-                room = float(ftmo_cfg(cfg)["perte_max_signal_usd"]) / ((sig["risque"] + (ask - bid)) * contract)
-                lots = min(lots, round(float(np.floor(room / step + 1e-9) * step), 4))
-                lots = lots if lots >= float(spec.get("minVolume") or step) - 1e-9 else 0.0
-            loss = (sig["risque"] + (ask - bid)) * lots * contract
-            if not lots:
-                return f"{titre} · solde {money0(solde)} : non pris, lot trop petit pour ce solde ou ce SL"
-            why = nas_refus_ftmo(cfg, state, info, loss) if compte == "ftmo" else ""
-            if why:
-                return f"{titre} · solde {money0(solde)}\n   ⛔ non pris : {why}"
-            price = ask if sg == 1 else bid
-            tries = sig.setdefault("essais", {}).setdefault(compte, 1)
-            # même clé tant que l'issue est inconnue : le broker ne peut pas ouvrir deux fois ; nouvelle clé seulement après un refus net
-            res = bs_call("POST", "/orders", dict(symbol=sym, type="buy" if sg == 1 else "sell", volume=lots,
-                                                  sl=round(bid - sig["risque"] if sg == 1 else ask + sig["risque"], digits), comment=tag),
-                          key=f"{tag}-{tries}".replace(" ", "-")) or {}
-            found = [p for p in _positions() if tag in str(p.get("comment", ""))]
-            if not found:
-                r = res.get("result") or {}
-                if res.get("state") in ("rejected", "not_sent", "not_executed"):
-                    sig["essais"][compte] = tries + 1
-                if res.get("state") not in ("completed", "placed", "partial") or not (r.get("position") or r.get("order")):
-                    raise DemoError(f"ordre non confirmé ({res.get('state', '?')} {res.get('message', '')})")
-                found = [dict(id=str(r.get("position") or r.get("order")), openPrice=r.get("price") or price, volume=lots, stopLoss=None)]
-        p, contract = found[0], float(spec.get("contractSize") or 1)
-        entry, vol = float(p.get("openPrice") or 0), float(p.get("volume") or 0)
-        sl = float(p.get("stopLoss") or 0) or round(entry - sg * sig["risque"], digits)
-    acc[strat] = dict(id=str(p["id"]), sid=sig["sid"], dir=sg, entree=entry, sl=sl, risque=abs(entry - sl), lot=vol, contrat=contract,
-                      jour=sig["jour"], t=now.isoformat(), votes=sig.get("votes"), note=sig.get("note"), sym=sym)
-    sig["entree"], sig["sl"] = sig.get("entree") or entry, sig.get("sl") or sl
-    return (f"{titre} · solde {money0(solde)}\n   ✅ {vol:g} lot à {pxr(entry)} · SL {pxr(sl)} · perte au SL : "
-            f"{money0(abs(entry - sl) * vol * contract)}")
-
-
-def nas_manage(cfg, state, compte, now):
-    """Suit les positions Nasdaq d'un compte : SL touché chez le broker, ou fermeture à l'heure de sortie."""
-    n = nas_state(state)
-    acc = n["comptes"][compte]
-    if not any(acc.values()):
-        return
-    day, mn, hp = nas_clock(now)
-    with nas_env(compte):
-        sym = nas_symbol(n, compte)
-        m5 = nas_bars(sym, "M5", 1000)
-        if not nas_fresh(m5, now):
-            return
-        bid, ask = nas_quote(sym)
-        live = {p["id"]: p for p in _positions()}
-        for strat, pos in [(s, p) for s, p in acc.items() if p]:
-            here = bid if pos["dir"] == 1 else ask
-            if pos["id"] not in live:
-                since = pd.Timestamp(pos["t"]).tz_convert(NY).tz_localize(None) + pd.Timedelta(hours=7)
-                w = m5[m5.index >= since.floor("5min")]
-                hit = len(w) and (w["Low"].min() <= pos["sl"] + 3 if pos["dir"] == 1 else w["High"].max() >= pos["sl"] - 3)
-                nas_end(state, compte, strat, pos["sl"] if hit else here, "SL touché" if hit else "position fermée hors du bot")
-                continue
-            if strat == "repli":
-                out = str(day) > pos["jour"] and hp >= 8 and nas_ibs(nas_jour(nas_bars(sym, "D1", 30), m5, day), day) > 0.5
-            else:
-                out = str(day) != pos["jour"] or mn >= NAS_FIN[strat]
-            if not out:
-                continue
-            res = bs_call("POST", f"/positions/{pos['id']}/close", dict(volume=live[pos["id"]]["volume"]),
-                          key=f"nq-close-{pos['id']}-{now.strftime('%Y%m%d%H%M')}") or {}
-            if res.get("state") not in ("completed", "placed", "partial") or any(p["id"] == pos["id"] for p in _positions()):
-                raise DemoError(f"position {pos['id']} pas encore fermée ({res.get('state', '?')} {res.get('message', '')})")
-            nas_end(state, compte, strat, float((res.get("result") or {}).get("price") or 0) or here, "sortie prévue")
-
-
-def nas_end(state, compte, strat, price, why):
-    n = nas_state(state)
-    pos = n["comptes"][compte][strat]
-    n["comptes"][compte][strat] = None
-    gain = (price - pos["entree"]) * pos["dir"]
-    n["trades"] = (n["trades"] + [dict(pos, compte=compte, strat=strat, sortie=round(price, 2), gain=round(gain, 2), raison=why,
-                                       fin=pd.Timestamp.now(tz="UTC").isoformat())])[-600:]
-    send(f"{'✅' if gain > 0 else '❌'} *Nasdaq · {NAS_NOM[strat]}* · {'FTMO' if compte == 'ftmo' else 'démo'} terminé ({why})\n"
-         f"{'BUY' if pos['dir'] == 1 else 'SELL'} {pxr(pos['entree'])} → {pxr(price)}\n"
-         f"Résultat estimé : {usd(gain * pos['lot'] * pos['contrat'])} pour {pos['lot']:g} lot ({rtxt(gain / pos['risque'])}), hors frais")
-
-
-def nas_utc(df):
-    """Index heure serveur → UTC (serveur = New York + 7 h)."""
+def utc_de_serveur(df):
     z = df.copy()
     z.index = (z.index - pd.Timedelta(hours=7)).tz_localize(NY, ambiguous="NaT", nonexistent="NaT").tz_convert("UTC")
     return z[z.index.notna()]
 
 
-def nas_contexte(sym, d1, now, sg):
+def cadre_nas(B):
+    h1 = utc_de_serveur(B["H1"])
+    h1["Volume"] = 0.0  # au test, le Nasdaq n'avait pas de volume : le critère « volume » est neutre
+    return h1, build_cadre(h1, d1=B["D1"])
+
+
+def table_nc(cfg, B):
+    """Confluence Pro 1h sur le Nasdaq, 5/5 seulement : même calcul que pour l'or."""
+    h1, cadre = cadre_nas(B)
+    x = compute(h1, cfg, HTF["1h"], cadre)
+    t = B["H1"].index[-1] + pd.Timedelta(hours=1)
+    vendredi_soir = t.dayofweek == 4 and t.hour >= 22  # 15h à New York
+    row, sg = x.iloc[-1], signal_of(x.iloc[-1], "confluence")
+    tr = make_trade(row, h1["Close"].iloc[-1], h1.index[-1], sg, "confluence", cfg) if sg else None
+    ok = tr is not None and sum(tr["votes"]) == 5 and not vendredi_soir
+    return pd.DataFrame(dict(sig=[sg if ok else 0], sl=[tr["sl0"] if ok else np.nan], tp=[np.nan], xl=[False], xs=[False], tr=[np.nan]), index=[t])
+
+
+def etiquette(c, code, sig):
+    """Commentaire MT5 de la position : compte, stratégie, moment du signal, sens."""
+    return f"{COMPTES[c]['tag']}M-{code} {sig['sid'].split('|')[1]} {'A' if sig['dir'] == 1 else 'V'}"
+
+
+def ouvrir(cfg, state, c, sig):
+    """Passe un signal sur un compte. Retourne la ligne du message. Lève DemoError si l'issue d'un ordre n'est pas connue."""
+    m, code, sg, marche = moteur_state(state), sig["code"], sig["dir"], MARCHE[sig["code"]]
+    titre = COMPTES[c]["titre"]
+    if m["pos"][c].get(code):
+        return f"{titre} : non pris, un trade de cette stratégie est déjà ouvert"
+    tag = etiquette(c, code, sig)
+    with compte_env(c):
+        info = lire_compte(c)
+        sym, spec = fiche(state, c, marche)
+        ch, vp = int(spec.get("digits") or 2), valeur_point(spec, info)
+        deja = {p["comment"]: p for p in _positions() if p["comment"].startswith(tag)}
+        bid, ask = cotation(sym)
+        if abs(bid / sig["prix"] - 1) > 0.01:
+            raise DemoError(f"prix {sym} trop différent du signal ({bid:.0f} contre {sig['prix']:.0f})")
+        n, lot, perte = taille(cfg, state, c, code, sig["dist"], marche, spec, info, ask - bid, int(cconf(cfg, c)["positions"]) if code == "NC" else 1)
+        plan = sig.setdefault("plan", {}).get(c)  # après un ordre incertain : même nombre et même lot, donc même clé et même ordre
+        if plan:
+            n, lot = plan
+        elif not deja:
+            if not n:
+                return f"{titre} · {argent(info['solde'], info)} : non pris, le plus petit lot perdrait {argent(perte, info)}"
+            why = refus_limites(cfg, state, c, info, perte)
+            if why:
+                return f"{titre} · {argent(info['solde'], info)} : ⛔ non pris, {why}"
+        sig["plan"][c] = [n, lot]
+        sl = round(bid - sig["dist"] if sg == 1 else ask + sig["dist"], ch)
+        base, ids, total, prix = (bid if sg == 1 else ask), [], 0.0, 0.0
+        for k in range(max(n, 1)):
+            nom = tag + (str(k + 1) if code == "NC" else "")
+            tp = base + sg * (k + 1) * sig["dist"] if code == "NC" else base + sg * sig["tp"] if sig.get("tp") else None
+            tp = round(tp, ch) if tp else None
+            p = deja.get(nom)
+            if p:
+                ids.append(dict(id=p["id"], tp=p["takeProfit"] or None))
+                prix, sl, total = float(p["openPrice"]), float(p["stopLoss"] or sl), total + p["volume"]
+                continue
+            essai = sig.setdefault("essais", {}).setdefault(f"{c}{k}", 1)
+            try:
+                pid, px_ = ordre(sym, sg, lot, sl, tp, nom, f"{nom}-{essai}".replace(" ", "-"))
+            except DemoError as e:
+                trouve = next((p for p in _positions() if p["comment"] == nom), None)
+                if trouve:
+                    pid, px_ = trouve["id"], float(trouve["openPrice"])
+                else:
+                    if getattr(e, "refus", False):
+                        sig["essais"][f"{c}{k}"] = essai + 1  # refus net : nouvelle clé au prochain essai
+                    if not ids:
+                        raise
+                    print(f"{c} {nom} : {e}")
+                    break
+            ids.append(dict(id=pid, tp=tp))
+            total += lot
+            prix = px_ or (ask if sg == 1 else bid)
+    risque = abs(prix - sl) or sig["dist"]
+    m["pos"][c][code] = dict(ids=ids, dir=sg, entree=prix, sl=sl, risque=risque, lot=round(total, 4), vp=vp, cent=est_cent(info), sym=sym,
+                             t=sig["t"], jour=sig["jour"], sid=sig["sid"], pas=sig["dist"], base=base)
+    sig.setdefault("entree", prix), sig.setdefault("sl", sl)
+    return (f"{titre} · {argent(info['solde'], info)}\n   ✅ " + (f"{len(ids)} × " if len(ids) > 1 else "") + f"{lot_txt(total / len(ids))} lot à {pxr(prix)}"
+            f" · SL {pxr(sl)} · perte au SL : {argent(risque * total * vp, info)}")
+
+
+def resultat_reel(ids, depuis):
+    """(gain net, dernier prix de sortie) d'après l'historique du broker, ou None s'il n'est pas encore lisible."""
+    try:
+        t0 = int(pd.Timestamp(depuis).timestamp())
+        rows = bs_call("GET", f"/history/deals?from={t0 - 86400}&to={int(time.time()) + 2 * 86400}") or []
+    except DemoError as e:
+        print(f"Historique illisible ({e})")
+        return None
+    mien = [d for d in rows if str(d.get("position")) in ids]
+    sorties = [d for d in mien if d.get("entry") in ("out", "out_by", "inout")]
+    if {str(d.get("position")) for d in sorties} != set(ids):
+        return None
+    return sum(float(d.get(k) or 0) for d in mien for k in ("profit", "commission", "swap", "fee")), float(sorties[-1].get("price") or 0)
+
+
+def terminer(state, c, code, prix, why):
+    """Trade fini sur un compte : enregistre le résultat et retourne la ligne du message."""
+    m = moteur_state(state)
+    pos = m["pos"][c].pop(code)
+    ids = [x["id"] for x in pos["ids"]]
+    reel = resultat_reel(ids, pos["t"])
+    net, sortie = reel if reel else ((prix - pos["entree"]) * pos["dir"] * pos["lot"] * pos["vp"], prix)
+    if any(i in (cstate(state, c).get("proteges") or []) for i in ids):
+        why = "protection du compte"
+    r = net / max(pos["risque"] * pos["lot"] * pos["vp"], 1e-9)
+    m["trades"] = (m["trades"] + [dict(compte=c, code=code, id=ids[0], ids=ids, dir=pos["dir"], entree=pos["entree"], sl=pos.get("sl0", pos["sl"]), risque=pos["risque"], lot=pos["lot"],
+                                       contrat=pos["vp"], sortie=sortie, net=round(net, 2), r=round(r, 3), raison=why, t=pos["t"], note=pos.get("note"),
+                                       fin=pd.Timestamp.now(tz="UTC").isoformat())])[-900:]
+    info = dict(devise="USC" if pos.get("cent") else "USD")
+    return (f"{'✅' if net > 0 else '❌'} {COMPTES[c]['titre']} : *{argent(net, info, True)}* ({rtxt(r)}) · {pxr(pos['entree'])} → {pxr(sortie)} · {why}"
+            + ("" if reel else " _(estimé)_")), net
+
+
+def gerer(state, c, code, pos, lignes, fin, srv, src_bid):
+    """Suit la position d'un compte : fermée chez le broker, sortie prévue, stop suiveur. Retourne la ligne de fin, ou None."""
+    sg = pos["dir"]
+    with compte_env(c):
+        ouvertes = {p["id"]: p for p in _positions()}
+        vivantes = [x for x in pos["ids"] if x["id"] in ouvertes]
+        bid, ask = cotation(pos["sym"])
+        ici = bid if sg == 1 else ask
+        if not vivantes:
+            reel = resultat_reel([x["id"] for x in pos["ids"]], pos["t"])
+            p_ = reel[1] if reel else pos["sl"]
+            marge = 0.0006 * p_
+            why = ("SL touché" if (p_ - pos["entree"]) * sg <= 0 else "SL suiveur touché") if abs(p_ - pos["sl"]) <= marge else \
+                "TP touché" if any(x["tp"] and abs(p_ - x["tp"]) <= marge for x in pos["ids"]) else "position fermée hors du bot" if reel else "SL touché"
+            return terminer(state, c, code, p_, why)
+        sortir, sl = fin, None
+        for r in lignes.itertuples():
+            if r.xl if sg == 1 else r.xs:
+                sortir = sortir or "sortie prévue par la stratégie"
+            elif r.tr == r.tr:
+                sl = r.tr
+        if code == "NC" and len(vivantes) < len(pos["ids"]) and not sortir:  # TP1 touché : SL à l'entrée, puis au TP précédent
+            sl = pos["base"] + sg * (len(pos["ids"]) - len(vivantes) - 1) * pos["pas"] + (src_bid - bid)
+        if sl is not None and not sortir:
+            sl = round(sl - (src_bid - bid), 2)  # niveau du compte source ramené au prix de ce broker
+            if (sl - pos["sl"]) * sg > 0.0001 * abs(sl) or (sl - pos["sl"]) * sg > 0 and code == "NC":
+                if (ici - sl) * sg <= 0:
+                    sortir = "SL suiveur touché"
+                else:
+                    pos.setdefault("sl0", pos["sl"])
+                    for x in vivantes:
+                        deplacer_sl(x["id"], sl, x["tp"])
+                    pos["sl"] = sl
+        if not sortir:
+            return None
+        prix = ici
+        for x in vivantes:
+            prix = fermer(x["id"], ouvertes[x["id"]]["volume"]) or prix
+        reste = {p["id"] for p in _positions()}
+        if any(x["id"] in reste for x in vivantes):
+            raise DemoError(f"position {code} pas encore fermée")
+        return terminer(state, c, code, prix, sortir)
+
+
+def virtuel(m, code, B, lignes, fin, srv, prix):
+    """Trade « théorique » de la stratégie, comme au test : tant qu'il est ouvert, elle ne donne pas de nouveau signal."""
+    v = m["virt"].get(code)
+    if not v:
+        return
+    sg, vu = v["dir"], pd.Timestamp(v["vu"])
+    b = B["M1"] if B["M1"].index[0] <= vu + pd.Timedelta(minutes=2) else B["M5"]
+    b = b[b.index > vu]
+    fini = bool(fin)
+    for r in b.itertuples():
+        bas, haut = (r.Low, r.High) if sg == 1 else (r.High, r.Low)
+        if (bas - v["sl"]) * sg <= 0:
+            fini = True
+            break
+        if v.get("tp") and (haut - v["tp"]) * sg >= 0:
+            fini = True
+            break
+        if code == "NC":
+            while v["n"] < 4 and (haut - (v["e"] + sg * (v["n"] + 1) * v["r"])) * sg >= 0:
+                v["n"] += 1
+                v["sl"] = v["e"] + sg * (v["n"] - 1) * v["r"]
+            if v["n"] == 4:
+                fini = True
+                break
+    if len(b):
+        v["vu"] = str(b.index[-1])
+    for r in lignes.itertuples():
+        if r.Index <= pd.Timestamp(v["ts"]):
+            continue
+        if r.xl if sg == 1 else r.xs:
+            fini = True
+        elif r.tr == r.tr and (r.tr - v["sl"]) * sg > 0:
+            v["sl"] = r.tr
+    if (prix - v["sl"]) * sg <= 0:
+        fini = True
+    if fini:
+        del m["virt"][code]
+
+
+def moteur_marche(cfg, state, marche, codes, comptes, now):
+    """Un marché : sorties, puis nouveaux signaux. Retourne la liste des pannes."""
+    m, srv, pannes = moteur_state(state), server_now(now), []
+    B = src = None
+    ordre_src = [c for c in ("demo", "ftmo", "live") if compte_on(cfg, c)]
+    for c in ordre_src:  # bougies lues sur la démo ; si elle ne répond pas, sur un autre compte
+        try:
+            with compte_env(c):
+                sym, _ = fiche(state, c, marche)
+                B = Bougies(sym, marche, srv)
+                B["M5"]
+                bid, ask = cotation(sym)
+                src = c
+            break
+        except DemoError as e:
+            pannes.append(f"bougies {c} : {e}")
+    if src is None:
+        raise DemoError(" ; ".join(pannes))
+    if (srv - B.derniere).total_seconds() / 60 > 20:
+        print(f"Moteur {marche} : pas de bougie récente ({B.derniere}), marché fermé ou jour férié")
+        return []
+    pannes, jour, minute = [], str(srv.date()), srv.hour * 60 + srv.minute
+    heure, signaux, sorties = now.tz_convert(PARIS).hour, [], []
+    for code in codes:
+        tf = TF_STRAT[code]
+        q = strategies.CATALOGUE.get(code, dict(fin=None, maxi=99))
+        ouverts = [c for c in COMPTES if m["pos"][c].get(code)]
+        attendu = srv.floor(f"{strategies.DUREE[tf]}min")
+        vu = pd.Timestamp(m["vu"][code]) if m["vu"].get(code) else attendu - pd.Timedelta(minutes=strategies.DUREE[tf])
+        lignes = pd.DataFrame(columns=["sig", "sl", "tp", "xl", "xs", "tr"])
+        try:
+            with compte_env(src):
+                if attendu > vu:
+                    tab = table_nc(cfg, B) if code == "NC" else strategies.table(code, B)
+                    lignes = tab[(tab.index > vu) & (tab.index <= srv)]
+                    if len(lignes):
+                        m["vu"][code] = str(lignes.index[-1])
+                fin_de = lambda j: "sortie prévue le soir" if q["fin"] and (minute >= q["fin"] or jour != j) else ""
+                if m["virt"].get(code):
+                    virtuel(m, code, B, lignes, fin_de(m["virt"][code]["jour"]), srv, bid if m["virt"][code]["dir"] == 1 else ask)
+        except Exception as e:  # noqa: BLE001
+            pannes.append(f"{NOMS_STRAT[code]} : {e}")
+            continue
+        for c in ouverts:
+            pos = m["pos"][c][code]
+            depuis = lignes[lignes.index > pd.Timestamp(pos["sid"].split("|")[2])] if len(lignes) else lignes
+            if len(depuis):
+                pos["retard"] = (pos.get("retard") or []) + [[str(r.Index), bool(r.xl), bool(r.xs), None if r.tr != r.tr else float(r.tr)] for r in depuis.itertuples()]
+            tout = pd.DataFrame([x[1:] for x in pos.get("retard") or []], columns=["xl", "xs", "tr"]).astype({"tr": float})
+            try:
+                f = gerer(state, c, code, pos, tout, fin_de(pos["jour"]), srv, bid)
+                if f:
+                    sorties.append((code, pos["dir"], c, f))
+                else:
+                    pos.pop("retard", None)
+            except DemoError as e:  # la décision est gardée dans « retard » et rejouée au prochain passage
+                pannes.append(f"suivi {COMPTES[c]['nom']} {NOMS_STRAT[code]} : {e}")
+        if not len(lignes) or m["virt"].get(code) or heure < 8 or (q["fin"] and minute >= q["fin"]):
+            continue
+        r, quand = lignes.iloc[-1], lignes.index[-1]
+        sg = int(r["sig"])
+        if not sg or (srv - quand).total_seconds() / 60 > TOLERANCE_MIN:
+            continue
+        cote, prix = "A" if sg == 1 else "V", bid if sg == 1 else ask
+        if m["jour"].get(code, {}).get("j") != jour:
+            m["jour"][code] = dict(j=jour, A=0, V=0)
+        cle = str(r["cle"]) if "cle" in lignes.columns else str(quand)
+        if m["jour"][code][cote] >= q["maxi"] or m["cle"].get(f"{code}{cote}") == cle or not r["sl"] == r["sl"]:
+            continue
+        sl = float(r["sl"]) if r["sl"] > 0 else prix + sg * float(r["sl"])
+        dist = (prix - sl) * sg
+        tp = None if not r["tp"] == r["tp"] else abs(float(r["tp"]) - prix) if r["tp"] > 0 else -float(r["tp"])
+        if dist <= strategies.RISQUE_MIN[marche] or (tp is not None and r["tp"] > 0 and (float(r["tp"]) - prix) * sg <= 0):
+            continue
+        m["jour"][code][cote] += 1
+        m["cle"][f"{code}{cote}"] = cle
+        m["virt"][code] = dict(dir=sg, e=prix, sl=sl, r=dist, tp=prix + sg * tp if tp else None, jour=jour, ts=str(quand), vu=str(srv.floor("1min")), n=0)
+        signaux.append(dict(code=code, dir=sg, dist=float(dist), tp=tp, prix=float(prix), jour=jour, t=now.isoformat(), sid=f"{code}|{quand:%y%m%d%H%M}|{quand}"))
+    # ordres : FTMO d'abord, puis live, puis démo
+    faits = []
+    for s in signaux:
+        lignes_c = []
+        for c in COMPTES:
+            if c in comptes and float(cconf(cfg, c)["risques"].get(s["code"]) or 0) > 0 and cconf(cfg, c)["auto"]:
+                try:
+                    lignes_c.append((c, ouvrir(cfg, state, c, s)))
+                except DemoError as e:
+                    lignes_c.append((c, f"{COMPTES[c]['titre']} : ⚠️ {str(e)[:150]} · je réessaie au prochain passage"))
+                    m["attente"].append([c, now.isoformat(), json.loads(json.dumps(s))])
+        faits.append((s, lignes_c))
+    annoncer(cfg, state, marche, B, src, faits, sorties, now)
+    return pannes
+
+
+def reessayer(cfg, state, now):
+    """Ordres dont l'issue était inconnue ou refusés : nouvel essai pendant quelques minutes, avec la même clé."""
+    m, reste, pannes = moteur_state(state), [], []
+    file, m["attente"] = m["attente"], []
+    for c, t0, s in file:
+        nom = f"{COMPTES[c]['titre']} · {NOMS_STRAT[s['code']]}"
+        try:
+            with compte_env(c):
+                deja = any(p["comment"].startswith(etiquette(c, s["code"], s)) for p in _positions())
+            vieux = (now - pd.Timestamp(t0)).total_seconds() > 60 * ESSAIS_MIN or max(s.get("essais", {"": 1}).values()) > 3
+            if not deja and (vieux or not compte_actif(cfg, state, c)):
+                send(f"⚠️ {nom} : ordre abandonné, rien n'est ouvert.")
+                continue
+            send(f"🔁 {nom}, nouvel essai\n" + ouvrir(cfg, state, c, s))
+        except DemoError as e:
+            pannes.append(f"ordre {COMPTES[c]['nom']} : {e}")
+            if (now - pd.Timestamp(t0)).total_seconds() > 3600:
+                send(f"⚠️ {nom} : je n'arrive pas à savoir si l'ordre est passé. Vérifie dans MT5 et ferme-le à la main s'il est ouvert.")
+            else:
+                reste.append([c, t0, s])
+    m["attente"] = reste + m["attente"]
+    return pannes
+
+
+def important(cfg, state, code):
+    """Vrai si la stratégie est jouée sur FTMO ou sur le live : message complet, avec sonnerie."""
+    return any(compte_actif(cfg, state, c) and float(cconf(cfg, c)["risques"].get(code) or 0) > 0 for c in ("ftmo", "live"))
+
+
+def annoncer(cfg, state, marche, B, src, faits, sorties, now):
+    """Messages Telegram : complets pour FTMO et live ; une seule liste courte et sans sonnerie pour la démo."""
+    petits, groupes = [], {}
+    for code, sg, c, (ligne, net) in sorties:
+        groupes.setdefault((code, sg), []).append((c, ligne, net))
+    for (code, sg), ls in groupes.items():
+        if any(c != "demo" for c, _, _ in ls):
+            send(f"🏁 *{'Or' if marche == 'or' else 'Nasdaq'} · {NOMS_STRAT[code]}* ({'achat' if sg == 1 else 'vente'}) terminé\n" + "\n".join(x[1] for x in ls))
+        else:
+            petits.append(f"{'✅' if ls[0][2] > 0 else '❌'} {'Or' if marche == 'or' else 'Nasdaq'} · {NOMS_STRAT[code]} terminé : " + ls[0][1].split(" : ", 1)[1])
+    for s, lignes in faits:
+        if not lignes:
+            continue
+        if not important(cfg, state, s["code"]):
+            petits.append(f"{'🟢' if s['dir'] == 1 else '🔴'} {'Or' if marche == 'or' else 'Nasdaq'} · {NOMS_STRAT[s['code']]} : " + lignes[0][1].split("\n   ✅ ")[-1].split(" : ⚠️ ")[-1])
+            continue
+        votes = verdict = err = None
+        if marche == "nas" and s.get("entree"):
+            try:
+                with compte_env(src):
+                    votes, ctx = contexte_nas(B, now, s["dir"])
+                if cfg.get("ai_review", True):
+                    verdict, err = note_nas(cfg, state, s, votes, ctx)
+            except Exception as e:  # noqa: BLE001
+                err = str(e)
+                print(f"Note impossible ({e})")
+        if verdict:
+            for c in COMPTES:
+                p = moteur_state(state)["pos"][c].get(s["code"])
+                if p and p["sid"] == s["sid"]:
+                    p["note"] = verdict["note"]
+        send(message_signal(s, marche, lignes, votes, verdict, err))
+    if petits and cconf(cfg, "demo").get("messages", True):
+        send("⚡ *Démo*\n" + "\n".join(petits), silencieux=True)
+
+
+def stats_txt(code):
+    a = STATS_STRAT.get(code)
+    return f"{a[0]} trades, {a[1]} % gagnants, {rtxt(a[2])} en moyenne" if a else "pas de statistique"
+
+
+def message_signal(s, marche, lignes, votes, verdict, err):
+    out = [f"{'🟢 *BUY' if s['dir'] == 1 else '🔴 *SELL'} {TITRE_MARCHE[marche]}*", f"_{NOMS_STRAT[s['code']]}_", ""]
+    if s.get("entree"):
+        out += [f"Entrée : {pxr(s['entree'])}", f"✋ SL : {pxr(s['sl'])} (-1R)"]
+    if s["code"] in SORTIES:
+        out.append(f"⏰ Sortie {SORTIES[s['code']]}")
+    out.append(f"📊 Test 5 ans : {stats_txt(s['code'])}")
+    if votes:
+        out.append(f"🗳️ Accord *{sum(votes)}/5* (info) · " + " · ".join(("✅" if v else "❌") + lab for v, lab in zip(votes, VOTE_LABELS)))
+    if verdict:
+        out += [f"🧠 Claude : *{verdict['note']}/10* · {verdict.get('resume', '')}"] + ([f"⚠️ {verdict['vigilance']}"] if verdict.get("vigilance") else [])
+    elif err:
+        out.append(f"🧠 Note de Claude indisponible ({str(err)[:80]})")
+    return "\n".join(out + ["", "💼 *Comptes*"] + [x for _, x in lignes])
+
+
+def contexte_nas(B, now, sg):
     """Vote des 5 stratégies de fond sur le Nasdaq et contexte pour Claude."""
-    h1, h4 = nas_utc(nas_bars(sym, "H1", 1000)), nas_utc(nas_bars(sym, "H4", 500))
-    h1, h4 = h1[h1.index + pd.Timedelta(hours=1) <= now], h4[h4.index + pd.Timedelta(hours=4) <= now]
-    cadre = build_cadre(h1, d1=d1, h4=h4)
+    h1, cadre = cadre_nas(B)
     x = pd.DataFrame(index=h1.index)
     add_cadre(h1, x, cadre)
-    row = x.iloc[-1]
-    day = nas_clock(now)[0]
-    old = d1[d1.index.date < day]
+    row, jour = x.iloc[-1], B.srv.normalize()
+    old = B["D1"][B["D1"].index < jour]
     c = old["Close"]
     fmt = lambda z, f: "\n".join(f"{i.strftime(f)} O{r.Open:.0f} H{r.High:.0f} L{r.Low:.0f} C{r.Close:.0f}" for i, r in z.iterrows())
     news, _ = news_around(now)
     txt = "\n".join([
-        f"Heure de Paris : {hhmm(now)} ({['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'][day.weekday()]})",
+        f"Heure de Paris : {hhmm(now)} ({['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'][jour.dayofweek]})",
         f"Clôture d'hier {c.iloc[-1]:.0f} · MM20 {c.tail(20).mean():.0f} · MM50 {c.tail(50).mean():.0f} · MM200 {c.tail(200).mean():.0f}",
         f"Plus haut / bas d'hier : {old['High'].iloc[-1]:.0f} / {old['Low'].iloc[-1]:.0f} · 20 jours : {old['High'].tail(20).max():.0f} / {old['Low'].tail(20).min():.0f}",
         f"ATR journalier (20) : {float(rma(true_range(old), 20).iloc[-1]):.0f} points · variation 5 jours {100 * (c.iloc[-1] / c.iloc[-6] - 1):+.1f} % · 20 jours {100 * (c.iloc[-1] / c.iloc[-21] - 1):+.1f} %",
@@ -2037,12 +1842,12 @@ NAS_PROMPT = """Tu es un trader professionnel spécialisé dans le Nasdaq 100 (U
 
 À savoir sur le Nasdaq :
 - Il a tendance à rebondir après une clôture journalière très basse (étude IBS de Pagonidis, confirmée après 2013) : l'achat sur repli profite de cet effet et va souvent contre la tendance courte. Ne le pénalise pas pour cette seule raison ; demande-toi plutôt si le repli est ordinaire ou si c'est le début d'un krach.
-- Les cassures ont un avantage faible : moins d'un trade sur deux gagne, les gains viennent de quelques grandes journées. Une cassure après un range déjà très étendu, ou juste sous un niveau majeur, est plus fragile.
+- Les cassures et le suivi de tendance gagnent peu souvent (un trade sur trois ou quatre) : les gains viennent de quelques grandes journées. Une cassure après un range déjà très étendu, ou juste sous un niveau majeur, est plus fragile.
 - Les annonces américaines (inflation, emploi, Fed) à 14h30 et 20h de Paris, et l'ouverture de New York à 15h30, provoquent des retournements violents.
-- Les votes de tendance ne prédisent pas bien ces trois stratégies : utilise la ligne « CAS SEMBLABLES », pas ton intuition.
+- Les votes de tendance ne prédisent pas bien ces stratégies : utilise la ligne « CAS SEMBLABLES », pas ton intuition.
 
 MÉTHODE OBLIGATOIRE, dans le champ « analyse », dans l'ordre, avant de noter :
-1. Base : lis « CAS SEMBLABLES ». Pars de 6 si le résultat moyen est positif, de 5 s'il est nul, négatif, ou mesuré sur moins de 60 trades.
+1. Base : lis « CAS SEMBLABLES ». Pars de 6 si le résultat moyen est positif, de 5 sinon.
 2. Tendance : D1, momentum, H4, H1, et ce que cela change pour CETTE stratégie.
 3. Place : à combien de R est le premier obstacle réel (hier, 20 jours, chiffre rond de 500 points) ?
 4. SL : logique et assez loin par rapport à l'ATR ?
@@ -2054,25 +1859,17 @@ Réponds uniquement avec cet objet JSON, sans autre texte :
 {"analyse": "les 6 étapes, une phrase courte chacune (120 mots max au total)", "note": entier de 1 à 10, "resume": "une phrase courte (20 mots max)", "vigilance": "le principal point à surveiller, en quelques mots"}"""
 
 
-def nas_stats_txt(strat, nv):
-    a, g = NAS_STATS[strat], NAS_STATS[strat]["votes"].get(nv)
-    one = lambda s_: f"{s_[0]} trades, {s_[1]} % gagnants, {s_[2]:+.2f}R en moyenne"
-    return one(a["tout"]), (one(g) + (" (trop peu pour conclure)" if g[0] < 60 else "")) if g else "aucun cas au test"
-
-
-def nas_note(cfg, state, sig, ctx):
-    """Analyse et note de Claude (/10). Retourne (verdict, erreur)."""
-    nv = sum(sig["votes"])
-    tout, meme = nas_stats_txt(sig["strat"], nv)
-    past = [t for t in nas_state(state)["trades"] if t.get("note")]
-    by = {}
-    for t in past:
-        by.setdefault(t["note"], []).append(t["gain"] / t["risque"])
-    txt = (f"Trade : {'ACHAT' if sig['dir'] == 1 else 'VENTE'} US100\nStratégie : {NAS_NOM[sig['strat']]} — {NAS_REGLE[sig['strat']]}\n"
-           f"Signal : {sig['info']}\nEntrée {sig['entree']:.0f} · SL {sig['sl']:.0f} (1R = {abs(sig['entree'] - sig['sl']):.0f} points) · pas de TP, sortie {NAS_SORTIE[sig['strat']]}\n"
-           f"Votes de fond : {nv}/5 ({', '.join(f'{lab} : ' + ('oui' if v else 'non') for lab, v in zip(VOTE_LABELS, sig['votes']))})\n\n"
-           f"CAS SEMBLABLES (5 ans) :\n- Cette stratégie, tous votes : {tout}\n- Cette stratégie avec {nv}/5 : {meme}\n"
-           + ("TES NOTES PASSÉES : " + " · ".join(f"{k}/10 : {len(v)} trades, {np.mean(v):+.2f}R" for k, v in sorted(by.items())) + "\n" if len(past) >= 10 else "")
+def note_nas(cfg, state, s, votes, ctx):
+    """Analyse et note de Claude (/10), pour information. Retourne (verdict, erreur)."""
+    by, code = {}, s["code"]
+    for t in moteur_state(state)["trades"]:
+        if t.get("note"):
+            by.setdefault(t["note"], []).append(t["r"])
+    txt = (f"Trade : {'ACHAT' if s['dir'] == 1 else 'VENTE'} US100\nStratégie : {NOMS_STRAT[code]} — {REGLE_STRAT.get(code, 'stratégie mécanique')}\n"
+           f"Entrée {s['entree']:.0f} · SL {s['sl']:.0f} (1R = {abs(s['entree'] - s['sl']):.0f} points) · sortie {SORTIES.get(code, 'selon la stratégie')}\n"
+           f"Votes de fond : {sum(votes)}/5 ({', '.join(f'{lab} : ' + ('oui' if v else 'non') for lab, v in zip(VOTE_LABELS, votes))})\n\n"
+           f"CAS SEMBLABLES (5 ans) : {stats_txt(code)}\n"
+           + ("TES NOTES PASSÉES : " + " · ".join(f"{k}/10 : {len(v)} trades, {np.mean(v):+.2f}R" for k, v in sorted(by.items())) + "\n" if sum(map(len, by.values())) >= 10 else "")
            + f"\nContexte :\n{ctx}")
     verdict, err = call_claude(cfg, NAS_PROMPT, [{"type": "text", "text": txt}], 1500, need="note")
     if verdict is None:
@@ -2081,106 +1878,69 @@ def nas_note(cfg, state, sig, ctx):
     if not 1 <= note <= 10:
         return None, f"note invalide ({verdict['note']})"
     verdict["note"] = note
-    print(f"Nasdaq, note de Claude : {note}/10 · {verdict.get('analyse', 'analyse absente')}")
+    print(f"{NOMS_STRAT[code]}, note de Claude : {note}/10 · {verdict.get('analyse', 'analyse absente')}")
     return verdict, None
 
 
-def nas_message(sig, lignes, verdict, err, test=False):
-    nv = sum(sig["votes"]) if sig.get("votes") else None
-    out = [f"{'🟢' if sig['dir'] == 1 else '🔴'} *{'TEST · ' if test else ''}{'BUY' if sig['dir'] == 1 else 'SELL'} NASDAQ (US100)*", f"_{NAS_NOM[sig['strat']]}_", ""]
-    if sig.get("entree"):
-        out += [f"Entrée : {pxr(sig['entree'])}", f"✋ SL : {pxr(sig['sl'])} (-1R) · pas de TP"]
-    out += [f"⏰ Sortie {NAS_SORTIE[sig['strat']]}", f"📌 {sig['info']}", ""]
-    if nv is not None:
-        out += [f"🗳️ Accord *{nv}/5* · " + " · ".join(("✅" if v else "❌") + lab for v, lab in zip(sig["votes"], VOTE_LABELS)),
-                f"Au test avec {nv}/5 : {nas_stats_txt(sig['strat'], nv)[1]}"]
-    if verdict:
-        out += [f"🧠 Claude : *{verdict['note']}/10* · {verdict.get('resume', '')}"] + ([f"⚠️ {verdict['vigilance']}"] if verdict.get("vigilance") else [])
-    elif err:
-        out.append(f"🧠 Note de Claude indisponible ({str(err)[:80]})")
-    return "\n".join(out + ["", "💼 *Comptes*"] + lignes)
+def adopter(cfg, state):
+    """Positions du bot ouvertes chez le broker mais inconnues de son état (arrêt au mauvais moment) : il en reprend le suivi."""
+    m = moteur_state(state)
+    attente = {(c, s["code"]) for c, _, s in m["attente"]}
+    for c in COMPTES:
+        if not compte_on(cfg, c):
+            continue
+        connues = {x["id"] for p in m["pos"][c].values() for x in p["ids"]}
+        with compte_env(c):
+            perdues = {}
+            for p in _positions():
+                r = re.match(rf"{COMPTES[c]['tag']}M-([A-Z0-9]{{2}}) (\d{{10}}) ([AV])\d?$", p["comment"])
+                if r and p["id"] not in connues and r.group(1) in MARCHE and (c, r.group(1)) not in attente and not m["pos"][c].get(r.group(1)):
+                    perdues.setdefault(r.groups(), []).append(p)
+            if not perdues:
+                continue
+            info = lire_compte(c)
+            for (code, quand, cote), ps in perdues.items():
+                q, sg = pd.to_datetime(quand, format="%y%m%d%H%M"), 1 if cote == "A" else -1
+                e, sl = float(ps[0]["openPrice"]), float(ps[0]["stopLoss"] or 0)
+                if not sl:
+                    continue
+                vp = valeur_point(bs_call("GET", f"/symbols/{urllib.parse.quote(ps[0]['symbol'])}") or {}, info)
+                m["pos"][c][code] = dict(ids=[dict(id=p["id"], tp=p["takeProfit"] or None) for p in ps], dir=sg, entree=e, sl=sl, risque=abs(e - sl), pas=abs(e - sl), base=e,
+                                         lot=round(sum(p["volume"] for p in ps), 4), vp=vp, cent=est_cent(info), sym=ps[0]["symbol"], jour=str(q.date()), sid=f"{code}|{quand}|{q}",
+                                         t=(q - pd.Timedelta(hours=7)).tz_localize(NY, ambiguous=True, nonexistent="shift_forward").tz_convert("UTC").isoformat())
+                send(f"🔎 {COMPTES[c]['titre']} : je reprends le suivi d'un trade {NOMS_STRAT[code]} déjà ouvert.")
 
 
-def run_nasdaq(cfg, state):
-    d, n = nas_cfg(cfg), nas_state(state)
-    ouverts = [c for c in ("demo", "ftmo") if any(n["comptes"][c].values()) and (demo_on(cfg) if c == "demo" else ftmo_on(cfg))]
+def run_moteur(cfg, state):
+    """Toutes les stratégies mécaniques, sur tous les comptes actifs. Passe en premier : chaque minute compte pour l'entrée."""
     now = pd.Timestamp.now(tz="UTC")
     if not spot_open_mask(pd.DatetimeIndex([now]))[0]:
         return
-    pannes = []
-    for c in ouverts:  # les sorties d'abord, même si la stratégie vient d'être arrêtée
+    m, pannes = moteur_state(state), []
+    comptes = [c for c in COMPTES if compte_actif(cfg, state, c)]
+    try:
+        adopter(cfg, state)
+    except DemoError as e:
+        pannes.append(f"positions : {e}")
+    if m["attente"]:
+        pannes += reessayer(cfg, state, now)
+    for marche in ("nas", "or"):
+        codes = [k for k in MARCHE if MARCHE[k] == marche and (any(float(cconf(cfg, c)["risques"].get(k) or 0) > 0 for c in comptes)
+                                                               or any(m["pos"][c].get(k) for c in COMPTES))]
+        if not codes:
+            continue
         try:
-            nas_manage(cfg, state, c, now)
+            pannes += moteur_marche(cfg, state, marche, codes, comptes, now)
         except DemoError as e:
-            pannes.append(f"suivi {c} : {e}")
-    comptes = nas_comptes(cfg)
-    day, mn, hp = nas_clock(now)
-    if comptes and day.weekday() <= 4 and hp >= 8 and 65 <= mn < NAS_FIN["ouverture"]:
-        if n.get("jour") != str(day):
-            n.update(jour=str(day), faits=[], attente=[])
-        src = comptes[0]
-        with nas_env(src):
-            sym = nas_symbol(n, src)
-            m5 = nas_bars(sym, "M5", 1000)
-            d1 = nas_jour(nas_bars(sym, "D1", 300), m5, day)
-            frais = nas_fresh(m5, now)
-            sigs = nas_signals(d1, m5, nas_quote(sym)[0], now) if frais else []
-        for s in sigs:
-            s["sid"], s["jour"] = f"{day}|{s['strat']}|{'A' if s['dir'] == 1 else 'V'}", str(day)
-            libre = [c for c in comptes if not n["comptes"][c].get(s["strat"])]
-            if s["sid"] in n["faits"] or not libre:
-                continue
-            n["faits"].append(s["sid"])
-            ctx = ""
-            try:
-                with nas_env(src):
-                    s["votes"], ctx = nas_contexte(sym, d1, now, s["dir"])
-            except Exception as e:  # noqa: BLE001
-                print(f"Nasdaq : vote impossible ({e})")
-            lignes = []
-            for c in comptes:  # l'ordre part d'abord : la note ne retarde pas l'entrée
-                try:
-                    lignes.append(nas_open(cfg, state, c, s, now))
-                except DemoError as e:
-                    lignes.append(f"{'🏆 *FTMO*' if c == 'ftmo' else '⚡ *Démo*'} : ⚠️ {str(e)[:150]} · je réessaie au prochain passage")
-                    n["attente"].append([s["sid"], c, now.isoformat(), {k: v for k, v in s.items() if k != "essais"} | {"essais": s.get("essais", {})}])
-            verdict = err = None
-            if d["note_claude"] and s.get("votes") is not None and s.get("entree"):
-                try:
-                    verdict, err = nas_note(cfg, state, s, ctx)
-                except Exception as e:  # noqa: BLE001
-                    err = str(e)
-                if verdict:
-                    for c in comptes:
-                        p = n["comptes"][c].get(s["strat"])
-                        if p and p["sid"] == s["sid"]:
-                            p["note"] = verdict["note"]
-            send(nas_message(s, lignes, verdict, err))
-        # ordres dont l'issue était inconnue ou refusés : nouvel essai pendant 20 minutes
-        reste = []
-        for sid, c, t0, s in ([] if not frais else n["attente"]):
-            if t0 == now.isoformat():
-                reste.append([sid, c, t0, s])
-                continue
-            essai = s.get("essais", {}).get(c, 1)
-            if (now - pd.Timestamp(t0)).total_seconds() > 1200 or essai > int(d["essais_max"]) or c not in comptes:
-                send(f"⚠️ Nasdaq · {NAS_NOM[s['strat']]} : ordre {'FTMO' if c == 'ftmo' else 'démo'} abandonné. Vérifie ce compte dans MT5.")
-                continue
-            try:
-                send(f"🔁 Nasdaq · {NAS_NOM[s['strat']]}, nouvel essai\n" + nas_open(cfg, state, c, s, now))
-            except DemoError as e:
-                pannes.append(f"ordre {c} : {e}")
-                reste.append([sid, c, t0, s])
-        if frais:
-            n["attente"] = reste
-        print(f"Nasdaq : {len(sigs)} signal(s) valable(s), déjà traités aujourd'hui : {len(n['faits'])}" if frais else "Nasdaq : marché fermé")
+            pannes.append(str(e))
+    print(f"Moteur : {sum(len(m['pos'][c]) for c in COMPTES)} position(s) suivie(s), {len(m['virt'])} stratégie(s) en trade")
     if pannes:
-        raise DemoError(" ; ".join(pannes))
+        raise DemoError(" ; ".join(dict.fromkeys(pannes)))
 
 
 # ───────────────────────────── résultats réels de la semaine et du mois ─────────────────────────────
 # Lus dans l'historique du broker (profit, commission, swap et frais). Seuls les trades terminés comptent.
-RES_NOMS = {"or": "Or (bot)", "balke": "Balke", "RP": "Repli Nasdaq", "VO": "Volatilité Nasdaq", "OU": "Ouverture Nasdaq", "main": "À la main"}
+RES_NOMS = {"or": "Or 5/5", "balke": "Range Balke", "VO": "Volatilité Nasdaq", "OU": "Ouverture Nasdaq", **NOMS_STRAT, "main": "À la main"}
 RES_CACHE = {}
 MOIS_FR = ("janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre")
 
@@ -2190,10 +1950,10 @@ def res_type(comment):
     c = str(comment or "").upper()
     if "BALKE" in c:
         return "balke"
-    m = re.match(r"(?:FT)?NQ(RP|VO|OU)\b", c)
-    if m:
-        return m.group(1)
-    return "or" if re.match(r"(?:XB|FT)[0-9A-F]{8}\b", c) else "main"
+    r = re.match(r"(?:XB|FT|LV)M-([A-Z0-9]{2}) ", c) or re.match(r"(?:FT)?NQ(RP|VO|OU)\b", c)  # NQ : ordres d'avant la v4
+    if r:
+        return r.group(1) if r.group(1) in RES_NOMS else "main"
+    return "or" if re.match(r"(?:XB|FT|LV)[0-9A-F]{8}\b", c) else "main"
 
 
 def res_debuts(now):
@@ -2203,7 +1963,7 @@ def res_debuts(now):
 
 
 def res_sl(cfg, compte):
-    """{identifiant de position: (SL de départ, taille du contrat)} pour les trades du bot, d'après son état."""
+    """{identifiant de position: (SL de départ, valeur d'un point pour 1 lot)} pour les trades du bot, d'après son état."""
     state, out = DEMO.get("state") or {}, {}
     oz = float(cfg.get("oz_per_lot", 100))
     for t in ((state.get(compte) or {}).get("trades") or {}).values():
@@ -2213,13 +1973,16 @@ def res_sl(cfg, compte):
             if r2 > r1:
                 sl = p[0]["tp"] - (p[1]["tp"] - p[0]["tp"]) / (r2 - r1) * (r1 + 1)
         if sl is not None:
-            out.update({str(x["id"]): (float(sl), oz) for x in p})
-    b = state.get("balke_ftmo" if compte == "ftmo" else "balke") or {}
-    n = state.get("nasdaq") or {}
-    for t in ((b.get("trades") or []) + [b.get("pos")] + [x for x in n.get("trades") or [] if x.get("compte") == compte]
-              + list(((n.get("comptes") or {}).get(compte) or {}).values())):
+            out.update({str(x["id"]): (float(sl), float(t.get("vp") or oz)) for x in p})
+    b, n = state.get("balke_ftmo" if compte == "ftmo" else "balke") or {}, state.get("nasdaq") or {}  # trades d'avant la v4
+    for t in (b.get("trades") or []) + [x for x in n.get("trades") or [] if x.get("compte") == compte]:
         if t and t.get("sl") and t.get("id"):
             out[str(t["id"])] = (float(t["sl"]), float(t.get("contrat") or 1))
+    m = moteur_state(state)
+    for t in [x for x in m["trades"] if x["compte"] == compte]:
+        out.update({str(i): (float(t["entree"]) - t["dir"] * float(t["risque"]), float(t["contrat"])) for i in t["ids"]})
+    for t in m["pos"].get(compte, {}).values():
+        out.update({str(x["id"]): (float(t["entree"]) - t["dir"] * float(t["risque"]), float(t["vp"])) for x in t["ids"]})
     return out
 
 
@@ -2283,10 +2046,11 @@ def res_somme(deals, debut, kinds=None):
     return sum(par.values()), len(tr), sum(v > 0 for v in tr.values()), par, rt, rk
 
 
-def res_lignes(cfg, compte, solde=None, kinds=None):
+def res_lignes(cfg, compte, info=None, kinds=None):
     """Bloc « semaine / mois » d'un compte. Ne fait jamais échouer la réponse qui le contient."""
+    solde = info["solde"] if info else None
     try:
-        with nas_env(compte):
+        with compte_env(compte):
             deals = res_deals(cfg, compte)
     except Exception as e:  # noqa: BLE001
         print(f"Résultats {compte} illisibles ({e})")
@@ -2301,82 +2065,94 @@ def res_lignes(cfg, compte, solde=None, kinds=None):
             continue
         total = net if kinds is None else res_somme(deals, debut)[0]
         base = solde - total if solde else 0
-        out.append(f"📅 {nom} : *{usd(net)}*" + (f" ({100 * net / base:+.2f} %)" if base > 0 else "")
+        out.append(f"📅 {nom} : *{argent(net, info, True)}*" + (f" ({100 * net / base:+.2f} %)" if base > 0 else "")
                    + f" · {n} trade{'s' if n > 1 else ''}, {win} gagnant{'s' if win > 1 else ''}")
         if rt:
             out.append(f"   ⚖️ {'Ratio' if len(rt) == n else 'Ratio des trades du bot'} : gagnés {rtxt(sum(v for v in rt.values() if v > 0))} · "
                        f"perdus {rtxt(sum(v for v in rt.values() if v < 0))} · net *{rtxt(sum(rt.values()))}*")
         if len(par) > 1:
-            out.append("   " + " · ".join(f"{RES_NOMS[k]} {usd(par[k])}" + (f" ({rtxt(rk[k])})" if k in rk else "") for k in RES_NOMS if k in par))
+            out.append("   " + " · ".join(f"{RES_NOMS[k]} {argent(par[k], info, True)}" + (f" ({rtxt(rk[k])})" if k in rk else "")
+                                       for k in sorted(par, key=lambda k: -par[k])))
     return out
 
 
 def res_bilan(cfg):
-    """Résultats réels des deux comptes, pour /bilan et le bilan automatique du vendredi."""
+    """Résultats réels de tous les comptes, pour /bilan et le bilan automatique du vendredi."""
     out = []
-    for c, nom, on in (("ftmo", "🏆 *FTMO*", ftmo_on), ("demo", "⚡ *Démo*", demo_on)):
-        if on(cfg):
+    for c, inf in COMPTES.items():
+        if compte_on(cfg, c):
             try:
-                with nas_env(c):
-                    solde = float((ftmo_account(cfg) if c == "ftmo" else demo_account(cfg)).get("balance", 0))
+                with compte_env(c):
+                    info = lire_compte(c)
             except Exception:  # noqa: BLE001
-                solde = None
-            out += [f"{nom}" + (f" · solde {usd(solde)[1:]}" if solde else "")] + res_lignes(cfg, c, solde)
+                info = None
+            out += [inf["titre"] + (f" · solde {argent(info['solde'], info)}" if info else "")] + res_lignes(cfg, c, info)
     return "\n━━━━━━━━━━\n💼 *Résultats réels* (trades terminés, frais compris)\n" + "\n".join(out) if out else ""
 
 
-def nas_status(cfg, state):
-    """Réponse à /nasdaq."""
-    d, n = nas_cfg(cfg), nas_state(state)
-    out = [f"📈 *Nasdaq (US100)* · démo {'✅' if d['actif'] and demo_on(cfg) else '❌'} · FTMO {'✅' if 'ftmo' in nas_comptes(cfg) else '❌'}"]
-    for c, nom in (("demo", "Démo"), ("ftmo", "FTMO")):
-        out += ["", f"*{nom}* · lot par {d['palier_ftmo_usd' if c == 'ftmo' else 'palier_usd']:g} $"]
-        if ftmo_on(cfg) if c == "ftmo" else demo_on(cfg):
-            out += res_lignes(cfg, c, kinds=("RP", "VO", "OU"))
-        for s, lab in NAS_NOM.items():
-            tr = [t for t in n["trades"] if t["compte"] == c and t["strat"] == s]
-            p = n["comptes"][c].get(s)
-            out.append(f"• {lab} ({d['lot_par_palier'][s]:g}) : " + (f"{len(tr)} terminés, {sum(t['gain'] > 0 for t in tr)} gagnants, "
-                       f"{usd(sum(t['gain'] * t['lot'] * t['contrat'] for t in tr))} ({rtxt(sum(t['gain'] / t['risque'] for t in tr))})" if tr else "aucun terminé")
-                       + (f"\n   en cours : {'BUY' if p['dir'] == 1 else 'SELL'} {p['lot']:g} lot à {pxr(p['entree'])}, SL {pxr(p['sl'])}" if p else ""))
+def strategies_status(cfg, state):
+    """Réponse à /strategies : ce que chaque compte joue, les trades en cours et les résultats depuis la v4."""
+    m, out = moteur_state(state), ["🧩 *Stratégies du bot*"]
+    for c, inf in COMPTES.items():
+        if not compte_on(cfg, c):
+            continue
+        d = cconf(cfg, c)
+        u = "$" if d["unite"] == "usd" else "%"
+        out += ["", f"{inf['titre']} · risque par signal"]
+        for marche, nom in (("or", "Or"), ("nas", "Nasdaq")):
+            l = [f"{NOMS_STRAT[k]} {float(v):g} {u}" for k, v in d["risques"].items() if MARCHE.get(k, "or") == marche and float(v) > 0]
+            if l:
+                out.append(f"• {nom} : " + " · ".join(l))
+        for k, p in m["pos"][c].items():
+            out.append(f"   ▶️ {NOMS_STRAT[k]} : {'BUY' if p['dir'] == 1 else 'SELL'} {lot_txt(p['lot'])} lot à {pxr(p['entree'])}, SL {pxr(p['sl'])}")
+        par = {}
+        for t in m["trades"]:
+            if t["compte"] == c:
+                par.setdefault(t["code"], []).append(t["r"])
+        if par:
+            out.append("   Terminés : " + " · ".join(f"{NOMS_STRAT[k]} {len(v)} ({sum(x > 0 for x in v)} ✅, {rtxt(sum(v))})" for k, v in sorted(par.items(), key=lambda z: -sum(z[1]))))
     by = {}
-    for t in n["trades"]:
+    for t in m["trades"]:
         if t.get("note"):
-            by.setdefault(t["note"], []).append(t["gain"] / t["risque"])
+            by.setdefault(t["note"], []).append(t["r"])
     if by:
         out += ["", "🧠 Par note de Claude : " + " · ".join(f"{k}/10 : {len(v)} trades, {np.mean(v):+.2f}R" for k, v in sorted(by.items()))]
-    return "\n".join(out + ["_Semaine et mois : résultats réels du broker. Le reste est estimé, hors frais._"])
+    return "\n".join(out)
 
 
-def nas_test(cfg, state):
-    """Bilan de santé pour /test : symboles, bougies, vote et note de Claude sur un FAUX signal. Aucun ordre."""
-    n, lignes, res = nas_state(state), [], None
-    for c in nas_comptes(cfg):
-        with nas_env(c):
-            info = ftmo_account(cfg) if c == "ftmo" else demo_account(cfg)
-            sym = nas_symbol(n, c)
-            spec = mapi({}, "GET", f"/symbols/{urllib.parse.quote(sym)}/specification") or {}
-            d1 = nas_bars(sym, "D1", 300)
-            solde = float(info.get("balance", 0))
-            old = d1.iloc[:-1]
-            sig = dict(strat="repli", dir=1, info="FAUX signal pour le test", entree=float(d1["Close"].iloc[-1]))
-            sig["risque"] = 1.5 * float(rma(true_range(old), 20).iloc[-1])
-            sig["sl"] = sig["entree"] - sig["risque"]
-            lots = [nas_lots(nas_cfg(cfg), c, s, solde, spec) for s in NAS_NOM]
-            if c == "ftmo":
-                lots[0] = (min(lots[0][0], np.floor(100 * ftmo_cfg(cfg)["perte_max_signal_usd"] / (sig["risque"] * lots[0][1])) / 100), lots[0][1])
-            lignes.append(f"{'🏆 *FTMO*' if c == 'ftmo' else '⚡ *Démo*'} · {sym.replace('_', ' ')} · solde {money0(solde)}\n   lots : "
-                          + " / ".join(f"{a[0]:g}" for a in lots) + f" · perte au SL du faux signal : {money0(sig['risque'] * lots[0][0] * lots[0][1])}")
-            if res is None:
-                sig["votes"], ctx = nas_contexte(sym, d1, pd.Timestamp.now(tz="UTC"), 1)
-                res = (sig, ctx)
-    if res is None:
-        return "désactivé"
-    verdict, err = nas_note(cfg, state, *res)
-    send("🧪 *FAUX signal Nasdaq : aucun ordre passé*\n\n" + nas_message(res[0], lignes, verdict, err, test=True))
-    if verdict is None:
-        raise DemoError(f"note de Claude indisponible ({err})")
-    return f"{', '.join(n['symboles'][c] for c in nas_comptes(cfg))} · vote {sum(res[0]['votes'])}/5 · note {verdict['note']}/10 sur un faux signal"
+def moteur_test(cfg, state):
+    """Pour /test : comptes, symboles, bougies et calcul de toutes les stratégies. Aucun ordre."""
+    lignes, now = [], pd.Timestamp.now(tz="UTC")
+    for c, inf in COMPTES.items():
+        if not compte_on(cfg, c):
+            continue
+        with compte_env(c):
+            info = lire_compte(c)
+            t = []
+            for marche in ("or", "nas"):
+                sym, spec = fiche(state, c, marche)
+                t.append(f"{sym.replace('_', ' ')} (1 lot = {argent(valeur_point(spec, info), info)} par {'$' if marche == 'or' else 'point'})")
+            lignes.append(f"{inf['icone']} {argent(info['solde'], info)} · " + " · ".join(t))
+    src = next((c for c in ("demo", "ftmo", "live") if compte_on(cfg, c)), None)
+    if src is None:
+        return "aucun compte relié"
+    ok, ko = 0, []
+    with compte_env(src):
+        for marche in ("or", "nas"):
+            sym, _ = fiche(state, src, marche)
+            B = None
+            for code in [k for k in MARCHE if MARCHE[k] == marche and any(float(cconf(cfg, c)["risques"].get(k) or 0) > 0 for c in COMPTES)]:
+                try:
+                    if B is None:
+                        srv = server_now(now)
+                        B = Bougies(sym, marche, srv)
+                    tab = table_nc(cfg, B) if code == "NC" else strategies.table(code, B)
+                    ok += len(tab) > 0
+                except Exception as e:  # noqa: BLE001
+                    ko.append(f"{NOMS_STRAT[code]} ({str(e)[:60]})")
+    if ko:
+        raise DemoError("stratégies en erreur : " + ", ".join(ko))
+    return f"{ok} stratégies calculées\n   " + "\n   ".join(lignes)
 
 
 # ───────────────────────────── messages (en français) ─────────────────────────────
@@ -2405,27 +2181,12 @@ METHOD_LABEL = {"confluence": "Confluence Pro", "ob": "Order block (SMC)", "ict"
                 "tendance": "Tendance H1", "news": "⚡ News trade"}
 CHECK_LABELS = {
     "confluence": ["Tendance UT sup.", "EMA 50/200", "ADX", "RSI", "Volume"],
-    "ob": ["Tendance UT sup.", "FVG dans l'impulsion", "Zone Fibo ≥ 50 %", "Volume de l'impulsion", "EMA 50/200"],
-    "ict": ["Killzone", "Liquidité majeure (veille/Asie)", "Zone OTE ≥ 50 %", "Tendance UT sup.", "Déplacement fort"],
-    "carnet": ["Mur stable", "Déséquilibre du carnet", "Delta acheteurs/vendeurs", "Mur tenu (absorption)", "Tendance UT sup."],
     "tendance": VOTE_LABELS,
-    "news": ["Réaction nette du prix", "Chiffre publié connu", "Chiffre et prix d'accord", "Tendance D1", "Tendance H4"],
 }
 METHOD_HELP = {
-    "confluence": "indicateur Confluence Pro : tendance UT supérieure, EMA 50/200, ADX, RSI et volume, déclenché par un pullback, une cassure ou la cassure du range d'ouverture",
-    "ob": "Smart Money / order block : une impulsion casse la structure (BOS, ou CHoCH si elle inverse la tendance), "
-          "laisse un FVG, puis le prix revient pour la 1re fois dans le dernier bloc opposé avant l'impulsion (l'order block) "
-          "et y clôture une bougie de rejet ; SL derrière le bloc",
-    "ict": "ICT : le prix prend la liquidité d'un niveau évident (plus haut/bas de la veille, du range Asie ou d'un sommet "
-           "récent) par une mèche, puis change de structure (MSS) avec un déplacement qui laisse un FVG ; entrée au 1er "
-           "retour dans ce FVG, de préférence pendant une killzone (Londres ou New York) ; SL derrière la mèche du sweep",
-    "carnet": "carnet d'ordres réel de Kraken PAXG/USD (or tokenisé) : le prix revient sur un gros mur d'ordres stable "
-              "(présent sur plusieurs lectures, pour écarter le spoofing), le carnet penche du même côté et le delta "
-              "acheteurs-vendeurs des transactions récentes confirme ; SL derrière le mur",
+    "confluence": "indicateur Confluence Pro en 30m : tendance UT supérieure, EMA 50/200, ADX, RSI et volume, déclenché par un pullback, une cassure ou la cassure du range d'ouverture",
     "tendance": "suivi de tendance en 1h : cassure de 20 bougies, repli sur l'EMA 20, cassure ou prise de liquidité du plus "
                 "haut/bas de la veille ; SL à 2 ATR",
-    "news": "News trade : une annonce USD à fort impact vient de sortir ; entrée dans le sens de la première bougie 5m si le "
-            "mouvement atteint 1 ATR (15m) et si le chiffre publié, quand il est connu, va dans le même sens ; SL à 2 ATR (15m)",
 }
 
 
@@ -2491,110 +2252,29 @@ def entry_zone(t, cfg):
 
 
 # ───────────────────────────── solde et lot de chaque compte, dans les annonces ─────────────────────────────
-# Mêmes calculs que demo_execute / ftmo_execute : ce qui est affiché est ce que le bouton passerait à cet instant.
-COMPTES = {}  # lectures des comptes, gardées 60 s pour ne pas interroger le broker plusieurs fois par annonce
+# Même calcul que `executer` : ce qui est affiché est ce que le bouton passerait à cet instant.
+LUS = {}  # lectures des comptes, gardées 60 s pour ne pas interroger le broker plusieurs fois par annonce
 
 
-def money0(v):
-    return f"{v:,.0f} $".replace(",", " ")
-
-
-def lot_txt(v):
-    return f"{v:.2f}".replace(".", ",")
-
-
-def compte_lu(nom, cfg):
-    """Solde, fiche du symbole, cotation (et positions pour FTMO) d'un compte."""
-    old = COMPTES.get(nom)
-    if old and time.time() - old["lu"] < 60:
-        return old
-    state = DEMO["state"] if DEMO["state"] is not None else {}
-    out = dict(lu=time.time(), err=None)
-    try:
-        if nom == "demo":
-            info = demo_account(cfg)
-            sym, spec = demo_symbol(cfg, state)
-            q = mapi(cfg, "GET", f"/symbols/{urllib.parse.quote(sym)}/current-price") or {}
-        else:
-            d, f = ftmo_cfg(cfg), ftmo_state(state)
-            with ftmo_account_env():
-                info = ftmo_account(cfg)
-                sym, spec = demo_symbol({"demo": d}, {"demo": f})
-                q = mapi(cfg, "GET", f"/symbols/{urllib.parse.quote(sym)}/current-price") or {}
-                contract = float(spec.get("contractSize") or cfg.get("oz_per_lot", 100))
-                out.update(jour=ftmo_day_loss(f, info), ouvert=ftmo_open_risk(mapi(cfg, "GET", "/positions") or [], q, contract))
-        out.update(solde=float(info.get("balance", 0)), equite=float(info.get("equity", 0)), spec=spec, bid=float(q["bid"]), ask=float(q["ask"]))
-    except Exception as e:  # noqa: BLE001
-        out["err"] = str(e)[:120] or "erreur"
-        print(f"Compte {nom} illisible pour l'annonce ({e})")
-    COMPTES[nom] = out
-    return out
-
-
-def plan_demo(cfg, t, a):
-    """(nombre de positions, lot de chacune, perte au SL, raison du refus ou '')."""
-    d, spec, sg = demo_cfg(cfg), a["spec"], t["dir"]
-    price = a["ask"] if sg == 1 else a["bid"]
-    dist = (price - t["stop"]) * sg
-    n = 4 if int(d["positions"]) >= 4 else 3 if int(d["positions"]) == 3 else 1
-    contract = float(spec.get("contractSize") or cfg.get("oz_per_lot", 100))
-    step = float(spec.get("volumeStep") or 0.01)
-    vmin = float(spec.get("minVolume") or step)
-    vmax = min(float(spec.get("maxVolume") or 100), float(d["max_lots_par_position"]))
-    paliers = np.floor(a["solde"] / float(d["palier_usd"]) + 1e-9)
-    lots = round(float(min(vmax, np.floor(paliers * float(d["lot_par_palier"]) / step + 1e-9) * step)), 4)
-    cap = float(d["perte_max_usd_par_palier"])
-    loss = n * (dist + 0.40) * contract * float(d["lot_par_palier"])
-    why = ""
-    if dist <= 0 or (t["tp1"] - price) * sg <= 0 or (price - t["entry"]) * sg > d["ecart_max_r"] * t["risk"]:
-        why = "le prix a trop bougé"
-    elif lots < vmin - 1e-9:
-        why = "solde trop petit"
-    elif cap > 0 and loss > cap:
-        why = "SL trop loin"
-    return n, lots, n * lots * contract * max(dist, 0), why
-
-
-def plan_ftmo(cfg, t, a):
-    d, sg = ftmo_cfg(cfg), t["dir"]
-    price = a["ask"] if sg == 1 else a["bid"]
-    dist = (price - t["stop"]) * sg
-    n = 4 if int(d["positions"]) >= 4 else 3 if int(d["positions"]) == 3 else 1
-    contract = float(a["spec"].get("contractSize") or cfg.get("oz_per_lot", 100))
-    lots = ftmo_lot(d, a["solde"])
-    loss = n * (dist + 0.40) * contract * lots
-    worst = a["ouvert"] + loss
-    why = ""
-    if dist <= 0 or (t["tp1"] - price) * sg <= 0 or (price - t["entry"]) * sg > d["ecart_max_r"] * t["risk"]:
-        why = "le prix a trop bougé"
-    elif loss > d["perte_max_signal_usd"] + 1e-9:
-        why = f"SL trop loin, maximum {d['perte_max_signal_usd']:.0f} $ de perte"
-    elif a["jour"] >= d["stop_jour_usd"]:
-        why = "stop du jour atteint"
-    elif a["jour"] + worst > d["limite_jour_usd"]:
-        why = "limite du jour trop proche"
-    elif d["solde_initial"] - a["equite"] + worst > d["limite_totale_usd"]:
-        why = "perte totale trop proche"
-    return n, lots, n * lots * contract * max(dist, 0), why
-
-
-def comptes_lignes(t, cfg):
+def comptes_lignes(t, tf, cfg):
     """Bloc « lot par compte » d'une annonce ; liste vide si aucun compte n'est relié."""
-    out = []
-    for nom, titre, on, plan in (("demo", "⚡ *Démo*", demo_on, plan_demo), ("ftmo", "🏆 *FTMO*", ftmo_on, plan_ftmo)):
-        if not on(cfg):
+    out, state = [], DEMO["state"]
+    for c, m in COMPTES.items():
+        if state is None or not compte_actif(cfg, state, c):
             continue
-        a = compte_lu(nom, cfg)
-        if a["err"]:
-            out.append(f"{titre} : solde indisponible pour l'instant")
-            continue
-        n, lots, loss, why = plan(cfg, t, a)
-        out.append(f"{titre} · solde {money0(a['solde'])}\n   👉 {n} × {lot_txt(lots)} lot · perte au SL : {money0(loss)}"
-                   + (f"\n   🚫 Le bouton refuserait : {why}" if why else ""))
-        if nom == "ftmo":
-            d = ftmo_cfg(cfg)
-            left = max(a["equite"] - (float(d["solde_initial"]) - float(d["limite_totale_usd"])), 0)
-            out.append(f"   Perte du jour : {money0(max(a['jour'], 0))} · marge avant l'arrêt du bot : {money0(left)}")
+        try:
+            with compte_env(c):
+                if c not in LUS or time.time() - LUS[c][0] > 60:
+                    info = lire_compte(c)
+                    sym, spec = fiche(state, c, "or")
+                    LUS[c] = (time.time(), info, spec, *cotation(sym))
+                _, info, spec, bid, ask = LUS[c]
+                n, lot, perte, why = plan_or(cfg, state, c, t, tf, info, spec, bid, ask)
+            out.append(f"{m['titre']} · solde {argent(info['solde'], info)}\n   " + (f"👉 {n} × {lot_txt(lot)} lot · perte au SL : {argent(perte, info)}" if n else "")
+                       + (("\n   " if n else "") + f"🚫 Non pris : {why}" if why else ""))
+        except DemoError as e:
+            print(f"Compte {c} illisible pour l'annonce ({e})")
+            out.append(f"{m['titre']} : solde indisponible pour l'instant")
     return ["", "💼 *Lot par compte* (recalculé au clic)"] + out if out else []
 
 
@@ -2606,7 +2286,7 @@ def format_signal(t, tf, cfg, verdict=None, note="", status=""):
     st_txt = f"{st:g}".replace(".", ",")
     ps = position_size(t, cfg)
     try:
-        comptes = comptes_lignes(t, cfg)
+        comptes = comptes_lignes(t, tf, cfg)
     except Exception as e:  # noqa: BLE001
         comptes = []  # une annonce part toujours, même sans cette partie
         print(f"Lot par compte impossible ({e})")
@@ -2815,7 +2495,7 @@ def update_spot_shift(state):
         print(f"Calage {name} : {SPOT[shift]:+.2f} $" + (f" (dernier écart connu : {err})" if err else f" · mesure {hist[-1][1]:+.2f} $"))
 
 
-HL_DAYS = {"5m": 16, "15m": 50, "1h": 205}
+HL_DAYS = {"5m": 16, "15m": 50, "30m": 100, "1h": 205}
 
 
 def fetch_hyperliquid(tf):
@@ -3228,33 +2908,6 @@ def update_news(df5, cfg, state):
     print(f"News : {txt} · sens retenu : {w[d]}")
 
 
-def run_news(df5, x5, cfg, state, source):
-    """News trade : 1re bougie 5m clôturée après l'annonce, mouvement ≥ `news_min_atr` ATR (15m), chiffre non contraire.
-    Plus tard, le mouvement est souvent déjà fait : au test, entrer 15 minutes après perd de l'argent."""
-    nw = NEWS_NOW
-    if not nw or nw["n5"] > 2 or state.get("news_fait") == nw["when"].isoformat():
-        return
-    i = int(np.flatnonzero(df5.index >= nw["when"].floor("5min"))[0])
-    d = 1 if nw["first"] > 0 else -1
-    if abs(nw["first"]) < cfg.get("news_min_atr", 1.0) * nw["atr15"] or (nw["fig"] and nw["fig"] != d) or nw["dir"] == -d:
-        print("News : mouvement trop faible ou contredit par le chiffre, pas de news trade")
-        return
-    state["news_fait"] = nw["when"].isoformat()
-    row, price = x5.iloc[i], float(df5["Close"].iloc[i])
-    risk = cfg.get("news_sl_atr", 2.0) * nw["atr15"]
-    v = votes_of(row, d)
-    ck = [True, nw["known"], nw["fig"] == d, v[0], v[2]]
-    t = dict(dir=d, entry=price, stop=price - d * risk, sl0=price - d * risk, risk=risk, tp1=price + d * cfg["tp1_r"] * risk,
-             tp2=price + d * cfg["tp2_r"] * risk, tp3=price + d * cfg["tp3_r"] * risk, hit1=False, hit2=False, remaining=1.0,
-             realized=0.0, stop_r=-1.0, has_tp3=cfg["tp1_percent"] + cfg["tp2_percent"] < 100, opened=df5.index[i], method="news",
-             votes=v, score=sum(ck), checks=ck, trigger="Réaction à l'annonce", detail=nw["text"], news=nw["text"])
-    if i < len(df5) - 1 and manage_bar(dict(t), df5["High"].iloc[-1], df5["Low"].iloc[-1], df5.index[-1], cfg)[0]:
-        print("News : entrée déjà dépassée")
-        return
-    dec = review_signal(df5.iloc[:i + 1], x5.iloc[:i + 1], t, "5m", cfg, source, state, ())
-    add_followed(state, "5m", t, dec, t["opened"])
-
-
 _HEADLINES_CACHE = {"t": 0, "rows": []}
 
 
@@ -3397,6 +3050,8 @@ def hm(s):
 
 
 def size_ok(t, cfg):
+    if any(compte_on(cfg, c) for c in COMPTES):
+        return True  # chaque compte calcule son lot et refuse lui-même un trade trop gros
     ps = position_size(t, cfg)
     return ps["lots"] >= ps["min_lot"] - 1e-9
 
@@ -3512,26 +3167,14 @@ def chart_png(df, x, t, tf, cfg):
 # ───────────────────────────── analyse par Claude ─────────────────────────────
 # Résultats mesurés sur XAUUSD du 21/12/2021 au 21/12/2026 avec les signaux de ce bot (8 038 trades, hors nuit, frais et swap compris,
 # gestion TP1-TP4). Valeurs : (nombre de trades, % qui touchent TP1, résultat moyen en R par position).
-STATS_TRADES = {'confluence|15m|0-2/5': (1533, 48, -0.11),
-                'confluence|15m|3/5': (584, 50, -0.07),
-                'confluence|15m|4/5': (717, 49, -0.07),
-                'confluence|15m|5/5': (513, 56, 0.12),
-                'ict|15m|0-2/5': (40, 55, 0.13),
-                'ict|15m|3/5': (13, 62, 0.17),
-                'ict|15m|4/5': (12, 67, 0.75),
-                'ict|15m|5/5': (9, 67, 0.58),
-                'ob|15m|0-2/5': (326, 48, -0.02),
-                'ob|15m|3/5': (171, 49, -0.09),
-                'ob|15m|4/5': (277, 48, -0.06),
-                'ob|15m|5/5': (188, 54, 0.16),
-                'ob|5m|0-2/5': (995, 50, -0.11),
-                'ob|5m|3/5': (490, 48, -0.14),
-                'ob|5m|4/5': (605, 51, -0.09),
-                'ob|5m|5/5': (440, 55, 0.04),
+STATS_TRADES = {'confluence|30m|0-2/5': (983, 49, -0.08),
+                'confluence|30m|3/5': (576, 47, -0.12),
+                'confluence|30m|4/5': (706, 51, -0.01),
+                'confluence|30m|5/5': (498, 57, 0.20),
                 'tendance|1h|0-2/5': (570, 48, -0.11),
                 'tendance|1h|3/5': (180, 49, -0.09),
                 'tendance|1h|4/5': (190, 59, 0.18),
-                'tendance|1h|5/5': (185, 62, 0.17)}
+                'tendance|1h|5/5': (384, 58, 0.18)}
 STATS_HEURES = {'8-9h': (1705, 50, -0.08), '10-12h': (1463, 52, -0.03), '13-14h': (1387, 49, -0.07), '15-17h': (2179, 52, -0.01), '18-20h': (924, 49, -0.1), '21-23h': (380, 51, -0.09)}
 STATS_HEURES_55 = {'8-9h': (198, 52, -0.05), '10-12h': (182, 55, 0.15), '13-14h': (191, 50, 0.05), '15-17h': (429, 58, 0.17), '18-20h': (229, 62, 0.19), '21-23h': (106, 57, 0.01)}
 
@@ -3598,9 +3241,8 @@ COMPLÉMENT — grille des grands livres de trading. Elle s'AJOUTE aux règles c
 - Barber, Lee, Liu & Odean : la majorité des day traders perdent de l'argent après frais ; la sélectivité est essentielle.
 
 Mesures faites sur XAUUSD de 2021 à 2026 avec les règles de ce bot (0,40 $ de frais, SL = 1R, TP 1R/2R/3R) :
-- Cinq stratégies de fond votent sur chaque trade (tendance D1, momentum 60 jours, tendance H4, tendance H1, régime). Résultat moyen par trade selon leur accord : 2/5 ou moins -0,10R ; 3/5 -0,09R ; 4/5 -0,06R ; 5/5 +0,08R. L'accord complet est la seule zone gagnante : sois nettement plus exigeant quand il manque des voix, surtout D1 ou H4.
+- Cinq stratégies de fond votent sur chaque trade (tendance D1, momentum 60 jours, tendance H4, tendance H1, régime). Résultat moyen par trade selon leur accord : 2/5 ou moins -0,09R ; 3/5 -0,11R ; 4/5 +0,03R ; 5/5 +0,19R. L'accord complet est la seule zone gagnante : sois nettement plus exigeant quand il manque des voix, surtout D1 ou H4.
 - La méthode Tendance H1 avec 5/5 gagne environ +0,19R par trade, et perd un peu à 3/5 (-0,05R).
-- News trades (annonces USD à fort impact) : suivre la 1re bougie 5m d'au moins 1 ATR donne environ +0,13R quand le chiffre publié va dans le même sens (76 cas, 2021-2023, échantillon trop petit pour être sûr), et -0,08R en général. Entrer 15 minutes après ou plus perd environ 0,15 à 0,2R : le mouvement est souvent déjà fait.
 
 Ce que montrent les recherches et tests récents sur l'or (à connaître avant de noter) :
 - Suivi de tendance et cassures : les familles qui tiennent le mieux d'une période à l'autre. Les achats « parce que ça a baissé » et les rebonds de RSI ou de Bollinger, réglés sur le passé, échouent le plus souvent ensuite. Un trade contre la tendance doit donc avoir un motif bien plus fort.
@@ -3619,15 +3261,11 @@ MÉTHODE OBLIGATOIRE avant de noter. Fais ces étapes dans le champ « analyse �
 6. L'avocat du diable : quelle est la meilleure raison de NE PAS prendre ce trade ? Si elle est solide, baisse la note.
 Ajoute ou retire des points selon ces étapes. Plafond : si les cas semblables sont négatifs en moyenne, la note maximale est 8. Utilise seulement les données fournies ; si une donnée manque, dis-le au lieu de la supposer. Si « TES NOTES PASSÉES » montre que tes bonnes notes perdent, sois plus sévère, sans conclure trop vite sur peu de trades.
 
-Le nombre de stratégies d'accord est indiqué dans le contexte. Un trade qui n'a pas la majorité (moins de 3/5) ne sera envoyé que si tu lui donnes au moins 8/10 : réserve cette note à une configuration vraiment nette. Pour un news trade, vérifie que le chiffre, la réaction du prix et les titres vont dans le même sens, et que le mouvement n'est pas déjà épuisé.
+Le nombre de stratégies d'accord est indiqué dans le contexte. Un trade qui n'a pas la majorité (moins de 3/5) ne sera envoyé que si tu lui donnes au moins 8/10 : réserve cette note à une configuration vraiment nette.
 
-Le signal vient d'une de ces six méthodes (indiquée dans le message) ; juge-le selon SA logique :
-- News trade : chiffre publié et réaction du prix dans le même sens ; méfie-toi d'une mèche, d'un chiffre mitigé ou non vérifié.
+Le signal vient d'une de ces deux méthodes (indiquée dans le message) ; juge-le selon SA logique :
 - Tendance H1 : suivi de tendance ; vérifie que le prix n'est pas déjà trop étendu, que la cassure ou le repli est net et qu'il reste de la place jusqu'au prochain niveau majeur.
 - Confluence Pro : indicateurs de tendance et de momentum, déclenchés par un pullback, une cassure ou la cassure du range d'ouverture.
-- Order block (SMC) : vérifie que la cassure de structure (BOS/CHoCH) est nette, que l'impulsion a laissé un FVG, que le bloc est frais (1er retour), que le prix est en zone discount pour un achat (premium pour une vente) et qu'aucune liquidité évidente (égaux hauts/bas) ne reste à prendre juste derrière le SL.
-- ICT : vérifie que la liquidité prise est évidente (plus haut/bas de la veille ou du range Asie de préférence), que la mèche du sweep est franche et rejetée, que le MSS se fait avec un vrai déplacement (grandes bougies) et laisse un FVG net, que l'entrée est en zone premium pour une vente (discount pour un achat) et pendant une killzone, et qu'il reste de la liquidité opposée à viser pour les TP.
-- Carnet d'ordre : vérifie que le mur est proche, que le prix le respecte (absorption) et que le delta confirme ; rappelle-toi que les murs peuvent être retirés (spoofing) et que le carnet de PAXG (or tokenisé sur Kraken) est moins profond que le vrai marché de l'or : la structure du graphique doit aller dans le même sens.
 Tu reçois (parfois) le graphique, l'analyse du soir (le plan préparé la veille : un trade qui le contredit doit avoir une très bonne raison), les niveaux clés avec leur distance en R, les indicateurs, les annonces, les titres de presse récents sur l'or, le résultat de la « Time Machine » (simulation Monte Carlo des prochaines heures et historique des signaux passés) et les 40 dernières bougies.
 Les titres de presse sont des pistes, pas des faits : ne t'appuie pas sur un titre seul. La Time Machine est une simulation, pas une prédiction : utilise-la comme un contrôle de réalité (si le SL sort plus souvent que le TP1, sois plus exigeant).
 Donne une NOTE de 1 à 10 à la QUALITÉ DU TRADE proposé (pas à ta certitude) : un mauvais trade dont tu es sûr qu'il est mauvais a une note basse.
@@ -3851,6 +3489,9 @@ def review_signal(df, x, t, tf, cfg, source, state, events=()):
         dec = "TAILLE"
     state.setdefault("notes", {})[tid_of(tf, method_of(t), t["opened"])] = note
     print(f"{tf} : Claude → {dec} {note}/10 · {verdict.get('resume', '')}")
+    cinq = sum(map(bool, v)) == 5 and dec != "TAILLE"
+    if cinq:
+        dec = "PRENDRE"  # accord complet : pris automatiquement sur tous les comptes actifs, la note de Claude reste une information
     if dec == "PRENDRE":
         send_photo(png, f"{sig_name(t, tf)} · note {note}/10")
     if dec != "EVITER" or cfg.get("send_rejected", False):
@@ -3860,7 +3501,7 @@ def review_signal(df, x, t, tf, cfg, source, state, events=()):
         if same:
             extra += ("\n" if extra else "") + (f"ℹ️ Déjà {same} trade{'s' if same > 1 else ''} ouvert{'s' if same > 1 else ''} dans le même "
                                                "sens : si le marché se retourne, ils perdent ensemble.")
-        head = f"{TIER_LABEL[dec]} · Claude {note}/10"
+        head = f"{'✅ *À PRENDRE · accord 5/5*' if cinq else TIER_LABEL[dec]} · Claude {note}/10"
         if t.get("news"):
             head = "⚡ *NEWS TRADE* · " + head
         if solo:
@@ -4058,14 +3699,7 @@ def add_followed(state, tf, t, dec, checked):
     state["decisions"][tid] = dec
     if dec in SENT_DECISIONS or dec in FILTERED_DECISIONS:
         state.setdefault("suivis", {})[tid] = dict(tf=tf, dec=dec, checked=checked.isoformat(), trade=_trade_to_json(t))
-        try:
-            demo_auto(cfg_now(), state, tid, t, dec)
-        except Exception as e:  # noqa: BLE001
-            print(f"Démo : exécution auto impossible ({e})")
-        try:
-            ftmo_auto(cfg_now(), state, tid, t, dec)
-        except Exception as e:  # noqa: BLE001
-            send(f"⚠️ FTMO : exécution auto impossible ({str(e)[:150]}). Vérifie ton compte.")
+        executer_auto(cfg_now(), state, tid, t, dec)
 
 
 def follow_trades(df5, cfg, state, source):
@@ -4100,9 +3734,7 @@ def follow_trades(df5, cfg, state, source):
                         msg += "\n👇 Tu l'as pris ? Réponds pour compter tes R :"
                         kb = pris_keyboard(tid, exec_btn=False)
                     send(msg, buttons=kb)
-                if tid in state.get("demo", {}).get("trades", {}):
-                    demo_follow(cfg, state, tid, e)
-                ftmo_follow(cfg, state, tid, e)
+                suivre(cfg, state, tid, e)
                 if e["type"] == "exit":
                     journal_exit(state, cfg, e, tf, method, dec, tid)
             if not live:
@@ -4125,8 +3757,9 @@ def scan_method(df, x, tf, method, cfg, source, state):
     state["last"][key] = last_bar.isoformat()
     open_ = [v for v in state.get("suivis", {}).values() if v["tf"] == tf and method_of(v["trade"]) == method]
     busy = any(v["dec"] not in SILENT_DECISIONS for v in open_)
+    cinq = any(sum(map(bool, v["trade"].get("votes") or [])) == 5 for v in open_)  # un 5/5 déjà ouvert
     print(f"{tf} {METHOD_LABEL[method]} : ok · dernière bougie {hhmm(last_bar)} · {source}" + (" · trade en cours" if busy else ""))
-    if prev is None or busy:
+    if prev is None or cinq:
         return
     new = np.flatnonzero(df.index > pd.Timestamp(prev))
     for i in new[new >= len(df) - 2]:  # au plus 1 bougie de retard, sinon l'entrée n'est plus d'actualité
@@ -4135,7 +3768,7 @@ def scan_method(df, x, tf, method, cfg, source, state):
         if sig == 0:
             continue
         t = make_trade(row, df["Close"].iloc[i], df.index[i], sig, method, cfg)
-        if t is None:
+        if t is None or (busy and sum(t["votes"]) < 5):  # comme au test : seul un 5/5 passe quand un trade moins bon est en cours
             continue
         tid = tid_of(tf, method, t["opened"])
         if i < len(df) - 1 and manage_bar(dict(t), df["High"].iloc[-1], df["Low"].iloc[-1], last_bar, cfg)[0]:
@@ -4153,30 +3786,6 @@ def scan_method(df, x, tf, method, cfg, source, state):
         add_followed(state, tf, t, dec, t["opened"] + TIMEFRAMES[tf][3] - pd.Timedelta(minutes=5))
         if dec not in SILENT_DECISIONS:
             break
-
-
-def migrate_open_trades(cfg, state):
-    """Passage à la v3 : reprend les trades déjà envoyés par l'ancienne version, avec les prix exacts du message reçu."""
-    for tf in ("5m", "15m"):
-        try:
-            df = prepare(fetch_kraken(tf), tf)
-            x = compute(df, cfg, HTF[tf])
-        except Exception as e:  # noqa: BLE001
-            print(f"Reprise {tf} impossible ({e})")
-            continue
-        for method in ("confluence", "ob", "ict"):
-            _, t = simulate(df, x, dict(cfg, daily_stop=False), method)
-            if t is None:
-                continue
-            tid = tid_of(tf, method, t["opened"])
-            dec = state["decisions"].get(tid)
-            if not followed(dec, cfg):
-                continue
-            d = state.get("calage_trades", {}).get(tid, SPOT["shift"]) - SPOT["shift"]
-            t = {k: (float(v) + d if k in PRICE_KEYS else v) for k, v in t.items()}
-            t["votes"] = None
-            add_followed(state, tf, t, dec, pd.Timestamp.now(tz="UTC").floor("5min") - pd.Timedelta(minutes=5))
-            print(f"Reprise du trade {tid}")
 
 
 # ───────────────────────────── analyse du soir et point du matin ─────────────────────────────
@@ -4447,7 +4056,6 @@ def friday_warning(trade, tf, cfg, state):
         state["warned"] = warned[-50:]
 
 
-# ───────────────────────────── méthode « Carnet d'ordre » (Kraken PAXG/USD, en direct) ─────────────────────────────
 def kraken_public(endpoint, params):
     url = f"https://api.kraken.com/0/public/{endpoint}?" + urllib.parse.urlencode(params)
     with urllib.request.urlopen(url, timeout=20) as r:
@@ -4455,123 +4063,6 @@ def kraken_public(endpoint, params):
     if data.get("error"):
         raise RuntimeError(f"Kraken {endpoint} : {data['error']}")
     return data["result"]
-
-
-def book_snapshot():
-    res = kraken_public("Depth", {"pair": "PAXGUSD", "count": 500})
-    book = next(v for k, v in res.items() if k != "last")
-    bids = [(float(p) + SPOT["shift"], float(v)) for p, v, *_ in book["bids"]]
-    asks = [(float(p) + SPOT["shift"], float(v)) for p, v, *_ in book["asks"]]
-    return bids, asks
-
-
-def recent_trades(minutes=20):
-    res = kraken_public("Trades", {"pair": "PAXGUSD", "since": int(time.time() - minutes * 60)})
-    rows = next(v for k, v in res.items() if k != "last")
-    return [(float(r[0]) + SPOT["shift"], float(r[1]), float(r[2]), r[3]) for r in rows]  # prix, volume, heure, b/s
-
-
-def read_book(cfg, atr):
-    """Lit le carnet `carnet_snapshots` fois (espacées de `carnet_snapshot_gap` s) : seuls les murs présents à
-    chaque lecture comptent (un mur qui apparaît et disparaît est souvent du spoofing)."""
-    n_snap = int(cfg.get("carnet_snapshots", 3))
-    gap = float(cfg.get("carnet_snapshot_gap", 10))
-    bucket = max(0.5, cfg.get("carnet_bucket_atr", 0.25) * atr)
-    band = cfg.get("carnet_band_atr", 2.0) * atr
-    mult = cfg.get("carnet_wall_mult", 3.0)
-    snaps = []
-    for k in range(n_snap):
-        if k:
-            time.sleep(gap)
-        bids, asks = book_snapshot()
-        if not bids or not asks:
-            raise RuntimeError("carnet vide")
-        mid = (bids[0][0] + asks[0][0]) / 2
-        bb, ab = {}, {}
-        for p_, v in bids:
-            if p_ >= mid - band:
-                bb[int(np.floor(p_ / bucket))] = bb.get(int(np.floor(p_ / bucket)), 0.0) + v
-        for p_, v in asks:
-            if p_ <= mid + band:
-                ab[int(np.floor(p_ / bucket))] = ab.get(int(np.floor(p_ / bucket)), 0.0) + v
-        bv, av = sum(bb.values()), sum(ab.values())
-        med = float(np.median(list(bb.values()) + list(ab.values()))) if (bb or ab) else 0.0
-        snaps.append(dict(mid=mid, spread=asks[0][0] - bids[0][0], bid=bb, ask=ab,
-                          imb=(bv - av) / (bv + av) if bv + av > 0 else 0.0, bv=bv, av=av, med=med))
-
-    def stable(side):
-        keys = None
-        for sn in snaps:
-            big = {k for k, v in sn[side].items() if sn["med"] > 0 and v >= mult * sn["med"]}
-            keys = big if keys is None else keys & big
-        out = []
-        for k in sorted(keys or []):
-            v = min(sn[side].get(k, 0.0) for sn in snaps)
-            ratio = min(sn[side].get(k, 0.0) / sn["med"] for sn in snaps if sn["med"] > 0)
-            out.append(dict(lo=k * bucket, hi=(k + 1) * bucket, vol=v, ratio=ratio))
-        return out
-
-    return dict(mid=snaps[-1]["mid"], spread=snaps[-1]["spread"], imb=float(np.mean([sn["imb"] for sn in snaps])),
-                bv=snaps[-1]["bv"], av=snaps[-1]["av"], bid_walls=stable("bid"), ask_walls=stable("ask"),
-                bucket=bucket, band=band, n=n_snap)
-
-
-def carnet_signal(df, x, cfg, book, trades):
-    """Achat : le prix touche un mur acheteur stable et le tient (absorption), le carnet penche côté acheteurs et le
-    delta des transactions récentes est positif. Vente : l'inverse. SL derrière le mur, TP à 1R/2R/3R.
-    Retourne (trade ou None, résumé lisible du carnet)."""
-    atr = float(x["atr"].iloc[-1])
-    H, L, C = df["High"].values, df["Low"].values, df["Close"].values
-    now = time.time()
-    price = trades[-1][0] if trades else book["mid"]
-    d15 = sum(v if sd == "b" else -v for _, v, ts, sd in trades if ts >= now - 15 * 60)
-    d5 = sum(v if sd == "b" else -v for _, v, ts, sd in trades if ts >= now - 5 * 60)
-    vol15 = sum(v for _, v, ts, _ in trades if ts >= now - 15 * 60)
-    min_imb = cfg.get("carnet_min_imbalance", 0.2)
-    reach = cfg.get("carnet_wall_distance_atr", 1.0) * atr
-    summary = (f"Carnet Kraken PAXG/USD ({book['n']} lectures) : déséquilibre {book['imb'] * 100:+.0f} % "
-               f"(acheteurs {book['bv']:.1f} oz / vendeurs {book['av']:.1f} oz à ±{book['band']:.2f} $) · "
-               f"delta 15 min {d15:+.2f} oz sur {vol15:.2f} oz échangées · spread {book['spread']:.2f} $")
-    walls_b = [w for w in book["bid_walls"] if w["hi"] <= price + book["bucket"] and price - w["hi"] <= reach]
-    walls_a = [w for w in book["ask_walls"] if w["lo"] >= price - book["bucket"] and w["lo"] - price <= reach]
-    near_b = sorted(book["bid_walls"], key=lambda w_: -w_["hi"])[:3]
-    near_a = sorted(book["ask_walls"], key=lambda w_: w_["lo"])[:3]
-    summary += (" · murs acheteurs : " + (", ".join(f"{px(w['lo'])} ({w['ratio']:.1f}×)" for w in near_b) or "aucun")
-                + " · murs vendeurs : " + (", ".join(f"{px(w['lo'])} ({w['ratio']:.1f}×)" for w in near_a) or "aucun"))
-    cands = []
-    if walls_b and cfg["direction"] in ("both", "long"):
-        w = max(walls_b, key=lambda w_: w_["hi"])  # le plus proche sous le prix
-        touched = L[-3:].min() <= w["hi"] + 0.25 * atr
-        held = L[-1] >= w["lo"] - 0.15 * atr and C[-1] > w["lo"]
-        ck = [True, book["imb"] >= min_imb, d15 > 0 and d5 >= 0, bool(touched and held), bool(x["c1L"].iloc[-1])]
-        if touched and held and ck[1] and ck[2]:
-            cands.append((1, w, ck))
-    if walls_a and cfg["direction"] in ("both", "short"):
-        w = min(walls_a, key=lambda w_: w_["lo"])
-        touched = H[-3:].max() >= w["lo"] - 0.25 * atr
-        held = H[-1] <= w["hi"] + 0.15 * atr and C[-1] < w["hi"]
-        ck = [True, book["imb"] <= -min_imb, d15 < 0 and d5 <= 0, bool(touched and held), bool(x["c1S"].iloc[-1])]
-        if touched and held and ck[1] and ck[2]:
-            cands.append((-1, w, ck))
-    if len(cands) != 1:
-        return None, summary
-    d, w, ck = cands[0]
-    if sum(ck) < cfg.get("carnet_min_score", 4):
-        return None, summary
-    sl = w["lo"] - 0.3 * atr if d == 1 else w["hi"] + 0.3 * atr
-    sl = stop_level(price, sl, d, x.iloc[-1], cfg, skip_far=True)
-    if sl is None:
-        return None, summary
-    risk = abs(price - sl)
-    p1f = cfg["tp1_percent"] / 100.0
-    p2f = min(cfg["tp2_percent"], 100 - cfg["tp1_percent"]) / 100.0
-    t = dict(dir=d, entry=price, stop=sl, sl0=sl, risk=risk,
-             tp1=price + d * cfg["tp1_r"] * risk, tp2=price + d * cfg["tp2_r"] * risk, tp3=price + d * cfg["tp3_r"] * risk,
-             hit1=False, hit2=False, remaining=1.0, realized=0.0, stop_r=-1.0, has_tp3=max(0.0, 1 - p1f - p2f) > 1e-4,
-             opened=df.index[-1], method="carnet", score=int(sum(ck)), checks=ck,
-             trigger=f"Mur {'acheteur' if d == 1 else 'vendeur'} à {px(w['lo'])}–{px(w['hi'])} ({w['ratio']:.1f}× la taille moyenne)",
-             detail=summary)
-    return t, summary
 
 
 def _trade_to_json(t):
@@ -4584,42 +4075,7 @@ def _trade_from_json(t):
     return t
 
 
-def run_carnet(cfg, state, cadre=None):
-    """Cherche un signal dans le carnet d'ordres. Le suivi du trade est fait avec les autres (follow_trades)."""
-    tf = "5m"
-    st = state.setdefault("carnet", {"checked": None, "last_signal": None})
-    source = "Kraken PAXG/USD (carnet + transactions, temps réel)"
-    if any(v["trade"].get("method") == "carnet" and v["dec"] not in SILENT_DECISIONS for v in state.get("suivis", {}).values()):
-        print("Carnet d'ordre : trade en cours, pas de nouveau signal")
-        return
-    df = prepare(fetch_kraken(tf), tf)
-    if len(df) < 60:
-        print(f"Carnet d'ordre : pas assez de bougies 5m ({len(df)})")
-        return
-    x = compute(df, cfg, HTF[tf], cadre)
-
-    # 2) nouveau signal (marché ouvert, un trade à la fois, pas deux fois sur la même bougie)
-    now = pd.Timestamp.now(tz="UTC")
-    if not spot_open_mask(pd.DatetimeIndex([now]))[0]:
-        print("Carnet d'ordre : marché fermé")
-        return
-    if st.get("last_signal") and pd.Timestamp(st["last_signal"]) >= df.index[-1] - pd.Timedelta(
-            minutes=cfg.get("carnet_cooldown_minutes", 30)):
-        print("Carnet d'ordre : pause après le dernier signal")
-        return
-    book = read_book(cfg, float(x["atr"].iloc[-1]))
-    trades = recent_trades(20)
-    t, summary = carnet_signal(df, x, cfg, book, trades)
-    print("Carnet d'ordre : " + summary)
-    if t is None:
-        return
-    t["votes"] = votes_of(x.iloc[-1], t["dir"])
-    st["last_signal"] = t["opened"].isoformat()
-    dec = review_signal(df, x, t, tf, cfg, source, state, ())
-    add_followed(state, tf, t, dec, t["opened"])
-
-
-BOT_VERSION = "3.14-ratio"
+BOT_VERSION = "4.0-trois-comptes"
 
 
 def load_cadre(cfg):
@@ -4635,34 +4091,55 @@ def load_cadre(cfg):
 
 
 def methods_for(tf, cfg):
-    """Unités de temps de chaque méthode. Confluence 5m et ICT 5m sont coupées : perdantes au test 2021-2026, même filtrées.
-    Réglable avec `confluence_timeframes`, `ob_timeframes`, `ict_timeframes`, `tendance_timeframes`."""
-    out = [("confluence", ["15m"], True), ("ob", ["5m", "15m"], cfg.get("ob_enabled", True)),
-           ("ict", ["15m"], cfg.get("ict_enabled", True)), ("tendance", ["1h"], cfg.get("trend_enabled", True))]
-    return [m for m, tfs, on in out if on and tf in cfg.get(f"{m}_timeframes", tfs)]
+    """Unités de temps de chaque méthode or : les seules gagnantes au test 2021-2026 avec un accord 5/5."""
+    return [m for m, tfs in (("confluence", ["30m"]), ("tendance", ["1h"])) if tf in cfg.get(f"{m}_timeframes", tfs)]
+
+
+def alerte(state, cle, texte):
+    """Message de panne, au plus une fois par demi-journée."""
+    jour = pd.Timestamp.now(tz=PARIS).strftime("%Y-%m-%d %p")
+    if state.setdefault("alertes", {}).get(cle) != jour:
+        state["alertes"][cle] = jour
+        send(texte)
+
+
+CLAVIER = {"keyboard": [[{"text": "💼 Compte live"}, {"text": "🏆 FTMO"}], [{"text": "⚡ Démo"}, {"text": "🧩 Stratégies"}, {"text": "📊 Bilan"}]],
+           "resize_keyboard": True, "is_persistent": True}
+NOUVEAU = "\n".join([
+    "🆕 *Bot mis à jour (v4) : 3 comptes, nouvelles stratégies*", "",
+    "🏆 *FTMO* : risque réduit, stop de la semaine à 300 $, arrêt automatique à 11 000 $.",
+    "⚡ *Démo* : les 22 stratégies, sans stop de perte (compte joker).",
+    "💼 *Compte live* : bouton prêt, mais éteint. Aucun ordre avant que tu l'actives toi-même.", "",
+    "➖ Retirées : Order block, ICT, Confluence 15m, Carnet d'ordre, News trade, Volatilité (Williams), Ouverture 30 min.",
+    "➕ Or 5/5 : Confluence passe en 30m, Tendance reste en 1h. Exécution automatique sur tous les comptes actifs.", "",
+    "👇 Des boutons sont maintenant en bas de l'écran."])
 
 
 def run_once(cfg, state):
-    demo_context(cfg, state)
-    update_spot_shift(state)
-    try:
-        ftmo_guard(cfg, state)
+    contexte(cfg, state)
+    for c in ("ftmo", "live"):
+        try:
+            garde(cfg, state, c)
+        except Exception as e:  # noqa: BLE001
+            alerte(state, f"garde {c}", f"⚠️ {COMPTES[c]['titre']} : surveillance impossible ({str(e)[:150]}).")
+    try:  # en premier : l'entrée doit suivre la clôture de la bougie de près
+        run_moteur(cfg, state)
     except Exception as e:  # noqa: BLE001
-        send(f"⚠️ FTMO : surveillance impossible ({str(e)[:150]}).")
+        print(f"Moteur : erreur ({e})")
+        alerte(state, "moteur", f"⚠️ Stratégies : {str(e)[:300]}. Je réessaie au prochain passage.")
+    try:
+        controle_live(cfg, state)
+    except Exception as e:  # noqa: BLE001
+        print(f"Contrôle du lot live impossible ({e})")
+    save_state(state)
+    update_spot_shift(state)
     old = state.get("version")
     if not state["last"]:
-        send(f"🤖 Bot {cfg.get('symbol_name', 'XAUUSD')} démarré — unités de temps : {', '.join(cfg['timeframes'])}.")
+        send(f"🤖 Bot {cfg.get('symbol_name', 'XAUUSD')} démarré — unités de temps : {', '.join(cfg['timeframes'])}.", buttons=CLAVIER)
     elif old != BOT_VERSION:
-        if not str(old).startswith("3"):
-            migrate_open_trades(cfg, state)
-            state["last"] = {}  # nouvelle source de prix : on repart des bougies à venir, sans renvoyer le passé
-        send(
-            "🆕 *Bot mis à jour (v3.14)*\n"
-            "• ⚖️ Les résultats de la semaine et du mois s'affichent aussi en ratio (R) : R gagnés, R perdus et net\n"
-            "1R = le risque du trade au SL. Exemple : -1R = SL touché, +2R = gain de 2 fois le risque.\n"
-            "Tes trades à la main restent en $ : le broker ne donne pas leur SL de départ.\n"
-        )
-        print(official_figures() or "Chiffres officiels : non disponibles")
+        for k in ("meca", "carnet", "news_fait"):  # restes des stratégies retirées
+            state.pop(k, None)
+        send(NOUVEAU, buttons=CLAVIER)
     state["version"] = BOT_VERSION
 
     cadre = h1 = None
@@ -4698,12 +4175,9 @@ def run_once(cfg, state):
     except Exception as e:  # noqa: BLE001
         print(f"Suivi des trades : erreur ({e})")
 
-    # 2) annonce récente ? sens pour l'or, puis news trade éventuel
+    # 2) annonce récente ? sens pour l'or (un trade contre ce sens est bloqué)
     try:
         update_news(data["5m"][0] if "5m" in data else None, cfg, state)
-        if NEWS_NOW and cadre is not None:
-            d5, src5 = data["5m"]
-            run_news(d5, compute(d5, cfg, HTF["5m"], cadre), cfg, state, src5)
     except Exception as e:  # noqa: BLE001
         print(f"News : erreur ({e})")
 
@@ -4725,36 +4199,6 @@ def run_once(cfg, state):
                 scan_method(df, x, tf, method, cfg, source, state)
             except Exception as e:  # noqa: BLE001
                 print(f"{tf} {METHOD_LABEL[method]} : erreur ({e})")
-    try:
-        run_balke(cfg, state, data["5m"][0] if "5m" in data else None)
-    except Exception as e:  # noqa: BLE001
-        print(f"Balke : erreur ({e})")
-        day = pd.Timestamp.now(tz=PARIS).strftime("%Y-%m-%d %p")
-        if state.get("balke", {}).get("alerte") != day:  # au plus une alerte par demi-journée
-            state.setdefault("balke", {"pos": None, "trades": []})["alerte"] = day
-            send(f"⚠️ Range Balke (démo) : {str(e)[:200]}. Je réessaie au prochain passage ; vérifie ton compte démo.")
-    try:
-        run_balke_ftmo(cfg, state, data["5m"][0] if "5m" in data else None)
-    except Exception as e:  # noqa: BLE001
-        print(f"Balke FTMO : erreur ({e})")
-        day = pd.Timestamp.now(tz=PARIS).strftime("%Y-%m-%d %p")
-        if state.get("balke_ftmo", {}).get("alerte") != day:
-            state.setdefault("balke_ftmo", {"pos": None, "trades": []})["alerte"] = day
-            send(f"⚠️ Range Balke (FTMO) : {str(e)[:200]}. Je réessaie au prochain passage ; vérifie ton compte FTMO.")
-    try:
-        run_nasdaq(cfg, state)
-    except Exception as e:  # noqa: BLE001
-        print(f"Nasdaq : erreur ({e})")
-        day = pd.Timestamp.now(tz=PARIS).strftime("%Y-%m-%d %p")
-        if nas_state(state).get("alerte") != day:  # au plus une alerte par demi-journée
-            state["nasdaq"]["alerte"] = day
-            send(f"⚠️ Nasdaq : {str(e)[:250]}. Je réessaie au prochain passage ; vérifie tes comptes dans MT5.")
-    if cfg.get("carnet_enabled", True) and cadre is not None:
-        try:
-            run_carnet(cfg, state, cadre)
-        except Exception as e:  # noqa: BLE001
-            print(f"Carnet d'ordre : erreur ({e})")
-
     # 4) analyses du soir et du matin
     if cadre is not None:
         for fn in (evening_analysis, morning_note):
@@ -4778,12 +4222,13 @@ def run_test(cfg, state=None):
         icon = "✅" if ok is True else ("⚠️" if ok is None else "❌")
         lines.append(f"{icon} {name}" + (f" : {detail}" if detail else ""))
 
+    contexte(cfg, state if state is not None else {})
     send("🧪 *Test lancé* : je vérifie toutes les fonctionnalités, réponse complète dans un instant…")
     item(True, "Telegram", "le bot peut t'écrire et lire tes commandes")
     update_spot_shift(state if state is not None else {})
     item(True if SPOT["hl_ok"] else None, "Calage des prix", f"GOLD {SPOT['hl_txt']} · PAXG {SPOT['txt']}")
 
-    tf = "15m"
+    tf = "30m"
     df = x = events = None
     for t_ in cfg["timeframes"]:
         try:
@@ -4833,40 +4278,8 @@ def run_test(cfg, state=None):
                      checks=[bool(row[k + ("L" if d == 1 else "S")]) for k in ("c1", "c2", "c3", "c4")] + [bool(row["c5"])])
         except Exception as e:  # noqa: BLE001
             item(False, "Indicateur Confluence Pro", str(e)[:150])
-        if x is not None and cfg.get("ob_enabled", True):
-            try:
-                ev_ob, open_ob = simulate(df, x, dict(cfg, daily_stop=False), "ob")
-                ent = [e_["trade"] for e_ in ev_ob if e_["type"] == "exit"]
-                wins = sum(1 for p_ in ent if p_["hit1"])
-                item(True, f"Order block (SMC) {tf}",
-                     f"{sum(1 for e_ in ev_ob if e_['type'] == 'entry')} signaux sur l'historique · TP1 atteint {wins}/{len(ent)}"
-                     + (f" · moyenne {np.mean([p_['realized'] for p_ in ent]):+.2f}R" if ent else "")
-                     + (f" · trade en cours ({'ACHAT' if open_ob['dir'] == 1 else 'VENTE'})" if open_ob else ""))
-            except Exception as e:  # noqa: BLE001
-                item(False, "Order block (SMC)", str(e)[:150])
-        if x is not None and cfg.get("ict_enabled", True):
-            try:
-                ev_i, open_i = simulate(df, x, dict(cfg, daily_stop=False), "ict")
-                ent = [e_["trade"] for e_ in ev_i if e_["type"] == "exit"]
-                wins = sum(1 for p_ in ent if p_["hit1"])
-                item(True, f"ICT {tf}",
-                     f"{sum(1 for e_ in ev_i if e_['type'] == 'entry')} signaux sur l'historique · TP1 atteint {wins}/{len(ent)}"
-                     + (f" · moyenne {np.mean([p_['realized'] for p_ in ent]):+.2f}R" if ent else "")
-                     + (f" · trade en cours ({'ACHAT' if open_i['dir'] == 1 else 'VENTE'})" if open_i else ""))
-            except Exception as e:  # noqa: BLE001
-                item(False, "ICT", str(e)[:150])
     elif df is not None:
         item(False, "Indicateur Confluence Pro", f"pas assez de bougies ({len(df)})")
-
-    if cfg.get("carnet_enabled", True):
-        try:
-            d5 = prepare(fetch_kraken("5m"), "5m")
-            x5 = compute(d5, cfg, HTF["5m"])
-            book = read_book(dict(cfg, carnet_snapshots=2, carnet_snapshot_gap=3), float(x5["atr"].iloc[-1]))
-            sig_c, summ = carnet_signal(d5, x5, cfg, book, recent_trades(20))
-            item(True, "Carnet d'ordre (Kraken PAXG/USD)", summ + (" · signal possible maintenant" if sig_c else " · pas de signal maintenant"))
-        except Exception as e:  # noqa: BLE001
-            item(False, "Carnet d'ordre", str(e)[:150])
 
     tm_txt, risk_txt = "", ""
     if t is not None:
@@ -4909,13 +4322,12 @@ def run_test(cfg, state=None):
             item(True, f"Claude ({cfg.get('ai_model', 'claude-sonnet-5-5')})",
                  f"a analysé le faux signal : {verdict['decision']} {verdict['note']}/10")
 
-    if nas_cfg(cfg)["actif"]:
-        try:
-            item(True, "Nasdaq", nas_test(cfg, state if state is not None else {}))
-            print("Test Nasdaq : " + lines[-1])
-        except Exception as e:  # noqa: BLE001
-            item(False, "Nasdaq", str(e)[:200])
-            print(f"Test Nasdaq : échec ({e})")
+    try:
+        item(True, "Comptes et stratégies", moteur_test(cfg, state if state is not None else {}))
+        print("Test du moteur : " + lines[-1])
+    except Exception as e:  # noqa: BLE001
+        item(False, "Comptes et stratégies", str(e)[:300])
+        print(f"Test du moteur : échec ({e})")
 
     item(True, "Réglages", f"{', '.join(cfg['timeframes'])} · capital {cfg['account_size']:g} $ · risque {cfg['risk_percent']:g} % "
                            f"· Claude {'activé' if cfg.get('ai_review', True) else 'désactivé'} · version {BOT_VERSION}")
@@ -4936,18 +4348,18 @@ def run_test(cfg, state=None):
 
 
 # ───────────────────────────── commandes Telegram (/test, /aide) ─────────────────────────────
-HELP = ("🤖 *Commandes du bot XAUUSD*\n"
-        "/test : vérifie toutes les fonctionnalités (prix, stratégies, Time Machine, risque, annonces, Claude)\n"
+HELP = ("🤖 *Commandes du bot*\n"
+        "💼 /live : compte réel (activer, éteindre, solde, limites)\n"
+        "🏆 /ftmo : compte FTMO (solde, objectif, perte du jour et de la semaine)\n"
+        "⚡ /demo : compte démo\n"
+        "🧩 /strategies : stratégies de chaque compte, trades en cours, résultats\n"
+        "📊 /bilan : bilan de la semaine, et résultats réels de la semaine et du mois\n"
+        "/r : tes R de la semaine (trades que tu as pris : 1 ou 3 positions)\n"
         "/matin : récapitulatif du jour (sens, Asie, niveaux, news, scénarios)\n"
         "/plan : refait l'analyse du soir maintenant\n"
-        "/bilan : bilan de la semaine en cours, et résultats réels de la semaine et du mois\n"        "/r : tes R de la semaine (trades que tu as pris : 1 ou 3 positions)\n"
-        "/demo : compte démo PU Prime (solde, positions, réglages)\n"
-        "/balke : stratégie Range Balke sur la démo et FTMO (trade en cours, résultats)\n"
-        "/ftmo : compte FTMO (solde, perte du jour, positions)\n"
-        "/nasdaq : les 3 stratégies Nasdaq sur la démo et FTMO (trades en cours, résultats)\n"
+        "/test : vérifie toutes les fonctionnalités, sans aucun ordre\n"
         "/aide : cette liste\n"
-        "Le bot se lance toutes les 5 minutes : la réponse arrive dans les 5 minutes "
-        "(en quelques secondes quand le compte démo est activé, le bot écoute alors Telegram entre ses passages).")
+        "Réponse en quelques secondes la plupart du temps, 5 minutes au maximum.")
 
 
 def check_commands(cfg, state, wait=0):
@@ -4989,24 +4401,25 @@ def check_commands(cfg, state, wait=0):
                     send(f"🧪 Bouton « {PRIS_TXT[int(parts[1])]} » OK : test, rien n'est compté.")
                 else:
                     record_pris(state, cfg, parts[2], int(parts[1]), cm)
-            elif str(cm.get("chat", {}).get("id")) == chat and parts[0] == "x" and len(parts) >= 2:  # ⚡ Exécuter sur démo
-                tid = (cq.get("data") or "")[2:]
+            elif str(cm.get("chat", {}).get("id")) == chat and parts[0] in ("x", "f", "v") and len(parts) >= 2:  # ⚡ démo, 🏆 FTMO, 💼 live
+                c, tid = next(k for k, v in COMPTES.items() if v["bouton"] == parts[0]), (cq.get("data") or "")[2:]
                 if not cfg.get("worker_url"):  # sinon le Worker a déjà répondu au clic
-                    tg_call("answerCallbackQuery", {"callback_query_id": cq["id"], "text": "⏳ Exécution sur le compte démo…"})
-                print(f"Bouton : exécution démo de {tid}")
-                send(demo_execute(cfg, state, tid, "bouton"))
+                    tg_call("answerCallbackQuery", {"callback_query_id": cq["id"], "text": "⏳ Exécution…"})
+                print(f"Bouton : exécution {c} de {tid}")
+                if now - cm.get("date", now) > 12 * 3600 and not tid.startswith("TEST"):
+                    send(f"🚫 {COMPTES[c]['titre']} : ce trade a plus de 12 h, rien n'est exécuté.")
+                else:
+                    send(executer(cfg, state, c, tid, "bouton"))
                 if cm.get("message_id"):
                     tg_call("editMessageReplyMarkup", {"chat_id": chat, "message_id": cm["message_id"], "reply_markup": json.dumps(
                         pris_keyboard(tid, state.get("pris", {}).get(tid), tid in state.get("suivis", {}) or tid.startswith("TEST")))})
                 save_state(state)
-            elif str(cm.get("chat", {}).get("id")) == chat and parts[0] == "f" and len(parts) >= 2:  # 🏆 FTMO
-                tid = (cq.get("data") or "")[2:]
+            elif str(cm.get("chat", {}).get("id")) == chat and parts[0] == "l" and len(parts) == 2:  # 💼 activer / éteindre le compte live
                 if not cfg.get("worker_url"):
-                    tg_call("answerCallbackQuery", {"callback_query_id": cq["id"], "text": "⏳ Exécution sur FTMO…"})
-                send(ftmo_execute(cfg, state, tid, "bouton"))
-                if cm.get("message_id"):
-                    tg_call("editMessageReplyMarkup", {"chat_id": chat, "message_id": cm["message_id"], "reply_markup": json.dumps(
-                        pris_keyboard(tid, state.get("pris", {}).get(tid), tid in state.get("suivis", {}) or tid.startswith("TEST")))})
+                    tg_call("answerCallbackQuery", {"callback_query_id": cq["id"]})
+                print(f"Compte live : {parts[1]}")
+                txt, kb = live_action(cfg, state, parts[1])
+                send(txt, buttons=kb)
                 save_state(state)
             continue
         m = u.get("message") or {}
@@ -5014,42 +4427,25 @@ def check_commands(cfg, state, wait=0):
             continue  # seulement toi : les autres chats sont ignorés
         if now - m.get("date", 0) > 30 * 60:
             continue  # message trop ancien : on ne rejoue pas de vieilles commandes
-        cmd = (m.get("text") or "").strip().lower().split("@")[0]
-        if cmd in ("/test", "test"):
-            todo.append("test")
-        elif cmd in ("/bilan", "bilan"):
-            todo.append("bilan")
-        elif cmd in ("/r", "/mesr", "mesr", "/pris"):
-            todo.append("mesr")
-        elif cmd in ("/matin", "matin"):
-            todo.append("matin")
-        elif cmd in ("/plan", "plan"):
-            todo.append("plan")
-        elif cmd in ("/demo", "demo", "/démo"):
-            todo.append("demo")
-        elif cmd in ("/balke", "balke"):
-            todo.append("balke")
-        elif cmd in ("/ftmo", "ftmo"):
-            todo.append("ftmo")
-        elif cmd in ("/nasdaq", "nasdaq"):
-            todo.append("nasdaq")
-        elif cmd in ("/aide", "aide", "/help", "/start"):
-            todo.append("aide")
+        cmd = (m.get("text") or "").strip().lower().split("@")[0].lstrip("💼🏆⚡🧩📊/ ")
+        cmd = {"compte live": "live", "démo": "demo", "stratégies": "strategies", "nasdaq": "strategies", "balke": "strategies", "mesr": "r", "pris": "r",
+               "help": "aide", "start": "aide"}.get(cmd, cmd)
+        if cmd in ("live", "ftmo", "demo", "strategies", "bilan", "r", "matin", "plan", "test", "aide"):
+            todo.append(cmd)
     for c in dict.fromkeys(todo):  # une seule fois chaque commande
         print(f"Commande Telegram : /{c}")
         if c == "test":
             run_test(cfg, state)
         elif c == "bilan":
             maybe_weekly_report(state, cfg, force=True)
-        elif c == "demo":
-            send(demo_status(cfg, state))
-        elif c == "balke":
-            send(balke_status(cfg, state))
-        elif c == "ftmo":
-            send(ftmo_status(cfg, state))
-        elif c == "nasdaq":
-            send(nas_status(cfg, state))
-        elif c == "mesr":
+        elif c in ("demo", "ftmo"):
+            send(statut(cfg, state, c))
+        elif c == "live":
+            txt, kb = live_message(cfg, state)
+            send(txt, buttons=kb)
+        elif c == "strategies":
+            send(strategies_status(cfg, state))
+        elif c == "r":
             send(my_r_report(state, cfg, week_id(pd.Timestamp.now(tz="UTC"))))
         elif c in ("plan", "matin"):
             try:
@@ -5057,20 +4453,27 @@ def check_commands(cfg, state, wait=0):
             except Exception as e:  # noqa: BLE001
                 send(f"⚠️ Analyse impossible pour le moment ({str(e)[:150]}).")
         else:
-            send(HELP)
+            send(HELP, buttons=CLAVIER)
     return len(updates)
 
 
 def listen(cfg, state):
-    """Compte démo activé : après le passage, écoute Telegram `ecoute_secondes` pour exécuter le bouton ⚡ en quelques secondes."""
-    if not (demo_on(cfg) or ftmo_on(cfg)):
+    """Après le passage : écoute Telegram `ecoute_secondes` (boutons exécutés en quelques secondes) et surveille les pertes chaque minute."""
+    if not any(compte_on(cfg, c) for c in COMPTES):
         return
-    end = time.time() + float(demo_cfg(cfg)["ecoute_secondes"])
-    if end - time.time() > 0:
-        print(f"Écoute de Telegram pendant {demo_cfg(cfg)['ecoute_secondes']} s (bouton ⚡ exécuté tout de suite)")
+    duree = float(cfg.get("ecoute_secondes", 180))
+    end, garde_a = time.time() + duree, time.time() + 45
+    print(f"Écoute de Telegram pendant {duree:.0f} s")
     while (left := end - time.time()) > 3:
         if check_commands(cfg, state, wait=min(25, int(left))):
             save_state(state)
+        if time.time() > garde_a:
+            garde_a = time.time() + 60
+            for c in ("ftmo", "live"):
+                try:
+                    garde(cfg, state, c)
+                except Exception as e:  # noqa: BLE001
+                    print(f"Garde {c} : {e}")
         if cfg.get("worker_url"):
             time.sleep(5)  # le Worker répond tout de suite (pas d'attente longue) : on le relève toutes les 5 s
     save_state(state)
@@ -5084,15 +4487,16 @@ def main():
         return
     if "--ftmo" in args:  # vérification de la connexion FTMO : lecture seule, aucun ordre
         cfg = json.load(open(CONFIG_FILE))
-        msg = ftmo_status(cfg, state)
-        ok = msg.startswith("🏆 *FTMO Challenge*")
+        contexte(cfg, state)
+        msg = statut(cfg, state, "ftmo")
+        ok = "Solde" in msg
         send(("✅ *Connexion FTMO vérifiée*\n" if ok else "❌ *Connexion FTMO impossible*\n") + msg)
         print("FTMO : connexion OK" if ok else "FTMO : " + msg)
         save_state(state)
         sys.exit(0 if ok else 1)
     if "--boutons" in args:  # faux trade pour essayer les boutons : aucun ordre
         cfg = json.load(open(CONFIG_FILE))
-        demo_context(cfg, state)
+        contexte(cfg, state)
         send("🧪 *TEST DES BOUTONS — faux trade, ne pas trader*\n\n🟢 PRÉVISION BUY XAUUSD (test)\n"
              "Appuie sur chaque bouton : aucun ordre ne sera passé.", buttons=pris_keyboard("TEST|boutons"))
         save_state(state)
