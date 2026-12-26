@@ -133,6 +133,18 @@
     "ftmo": true,
     "lot_ftmo": 0.02
   },
+  "nasdaq": {
+    "actif": true,
+    "ftmo": true,
+    "note_claude": true,
+    "palier_usd": 2000,
+    "palier_ftmo_usd": 10000,
+    "lot_par_palier": {
+      "repli": 0.10,
+      "volatilite": 0.05,
+      "ouverture": 0.05
+    }
+  },
   "ftmo": {
     "actif": true,
     "execution_auto": true,
