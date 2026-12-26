@@ -1254,6 +1254,8 @@ def live_message(cfg, state):
             info = lire_compte("live")
             lignes = [f"Serveur : {info['serveur']} · levier 1:{info['levier']}",
                       f"Devise : {info['devise']}" + (" (compte Cent : 100 = 1 $)" if est_cent(info) else " (compte standard)")]
+            if not info["ordres"]:
+                lignes.append("⛔ *Trading non autorisé sur ce compte* : aucun ordre ne peut passer. Vérifie dans Brokersocket que tu as mis le mot de passe principal, pas l'investisseur.")
             if info["bonus"]:
                 lignes.append(f"Bonus du broker : {argent(info['bonus'], info)} (non compté par le bot)")
             for marche, codes in (("or", ("C3", "T1")), ("nas", ("RP", "R4", "ST"))):
@@ -1265,7 +1267,7 @@ def live_message(cfg, state):
                 code, sl_, nom, unite = ("C3", 26, "l'or", "$") if marche == "or" else ("R4", 200, "le Nasdaq", "points")  # SL habituels
                 if taille(cfg, state, "live", code, sl_, marche, spec, info)[0] < 1:
                     lignes.append(f"   ⚠️ Solde trop petit pour {nom} : avec un SL de {sl_} {unite}, le plus petit lot ({mini:g}) perd {argent(vp * mini * sl_, info)}. "
-                                  "Ces trades seront refusés. Un compte *Cent* règle ce problème.")
+                                  "Ces trades seront refusés." + ("" if est_cent(info) else " Un compte *Cent* règle ce problème pour l'or."))
     except DemoError as e:
         return f"⚠️ 💼 *Compte live* : {str(e)[:250]}", {"inline_keyboard": [bouton("⏸ Éteindre", "l|off")]} if on else None
     txt = statut(cfg, state, "live") + "\n\n" + "\n".join(lignes)
@@ -1295,6 +1297,8 @@ def live_action(cfg, state, action):
         try:
             with compte_env("live"):
                 info = lire_compte("live")
+                if not info["ordres"]:
+                    raise DemoError("le trading n'est pas autorisé sur ce compte (mot de passe investisseur, ou compte pas encore ouvert au trading)")
         except DemoError as e:
             return f"⚠️ Activation impossible : {str(e)[:250]}", None
         for k in ("jour", "semaine", "sommet"):
@@ -4169,7 +4173,7 @@ def _trade_from_json(t):
     return t
 
 
-BOT_VERSION = "4.1.1-bonus"
+BOT_VERSION = "4.1.2-cent"
 
 
 def load_cadre(cfg):
@@ -4200,8 +4204,8 @@ def alerte(state, cle, texte):
 CLAVIER = {"keyboard": [[{"text": "💼 Compte live"}, {"text": "🏆 FTMO"}], [{"text": "⚡ Démo"}, {"text": "🧩 Stratégies"}, {"text": "📊 Bilan"}]],
            "resize_keyboard": True, "is_persistent": True}
 NOUVEAU = "\n".join([
-    "🆕 *Bot mis à jour (v4.1.1)*",
-    "💼 Compte live : le bonus du broker n'est plus compté dans tes limites de perte, et le bot prévient quand le solde est trop petit pour l'or ou le Nasdaq."])
+    "🆕 *Bot mis à jour (v4.1.2)*",
+    "💼 Compte live : l'activation est refusée tant que le broker n'autorise pas le trading sur ce compte."])
 
 
 def run_once(cfg, state):
