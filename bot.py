@@ -1913,9 +1913,14 @@ def nas_open(cfg, state, compte, sig, now):
         if not found:
             bid, ask = nas_quote(sym)
             lots, contract = nas_lots(d, compte, strat, solde, spec)
+            if compte == "ftmo" and lots:  # SL très éloigné : lot réduit pour rester sous la perte maximale par signal
+                step = float(spec.get("volumeStep") or 0.01)
+                room = float(ftmo_cfg(cfg)["perte_max_signal_usd"]) / ((sig["risque"] + (ask - bid)) * contract)
+                lots = min(lots, round(float(np.floor(room / step + 1e-9) * step), 4))
+                lots = lots if lots >= float(spec.get("minVolume") or step) - 1e-9 else 0.0
             loss = (sig["risque"] + (ask - bid)) * lots * contract
             if not lots:
-                return f"{titre} · solde {money0(solde)} : non pris, solde trop petit"
+                return f"{titre} · solde {money0(solde)} : non pris, lot trop petit pour ce solde ou ce SL"
             why = nas_refus_ftmo(cfg, state, info, loss) if compte == "ftmo" else ""
             if why:
                 return f"{titre} · solde {money0(solde)}\n   ⛔ non pris : {why}"
@@ -2202,6 +2207,8 @@ def nas_test(cfg, state):
             sig["risque"] = 1.5 * float(rma(true_range(old), 20).iloc[-1])
             sig["sl"] = sig["entree"] - sig["risque"]
             lots = [nas_lots(nas_cfg(cfg), c, s, solde, spec) for s in NAS_NOM]
+            if c == "ftmo":
+                lots[0] = (min(lots[0][0], np.floor(100 * ftmo_cfg(cfg)["perte_max_signal_usd"] / (sig["risque"] * lots[0][1])) / 100), lots[0][1])
             lignes.append(f"{'🏆 *FTMO*' if c == 'ftmo' else '⚡ *Démo*'} · {sym.replace('_', ' ')} · solde {money0(solde)}\n   lots : "
                           + " / ".join(f"{a[0]:g}" for a in lots) + f" · perte au SL du faux signal : {money0(sig['risque'] * lots[0][0] * lots[0][1])}")
             if res is None:
@@ -4456,7 +4463,7 @@ def run_carnet(cfg, state, cadre=None):
     add_followed(state, tf, t, dec, t["opened"])
 
 
-BOT_VERSION = "3.12-nasdaq"
+BOT_VERSION = "3.12.1-nasdaq"
 
 
 def load_cadre(cfg):
