@@ -2348,7 +2348,7 @@
   "5m|ob|2026-12-24T09:45:00+00:00": "VOTE",
   "5m|ob|2026-12-24T17:30:00+00:00": "VOTE"
  },
- "version": "3.12.1-nasdaq",
+ "version": "3.13-resultats",
  "warned": [],
  "tg_offset": 541853555,
  "carnet": {
