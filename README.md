@@ -6,7 +6,7 @@ Le bot tourne sur GitHub Actions toutes les 5 minutes. Il lit les prix, calcule 
 
 | Compte | But | Risque par signal | Arrêts automatiques |
 |---|---|---|---|
-| 🏆 FTMO | atteindre 11 000 $ avec le moins de risque possible | 75 $ (or 5/5, Achat sur repli), 25 $ (NR7 4h), 10 $ (Supertrend 15m) | jour 200 $ (tout fermé à 280 $), semaine 300 $ (tout fermé), total 900 $, objectif 11 000 $ |
+| 🏆 FTMO | atteindre 11 000 $ avec le moins de risque possible | 75 $ (or 5/5, Achat sur repli), 25 $ (NR7 4h), 10 $ (Supertrend 15m), 25 $ (trade confirmé) | jour 200 $ (tout fermé à 280 $), semaine 300 $ (tout fermé), total 900 $, objectif 11 000 $ |
 | 💼 Live (argent réel) | petit capital, lot flexible | 3 % (or 5/5), 1,8 %, 0,9 %, 0,6 % du solde | jour 3 % (tout fermé à 4 %), semaine 6 %, 40 % sous le plus haut : le live s'éteint |
 | ⚡ Démo | compte joker : toutes les stratégies | 0,5 à 5 % du solde | aucun |
 
@@ -21,8 +21,9 @@ Le bot tourne sur GitHub Actions toutes les 5 minutes. Il lit les prix, calcule 
 - **Or, avec vote /5 et note de Claude** : Confluence Pro 30m et Tendance 1h. Seuls les accords **5/5** partent tout seuls, sur tous les comptes actifs. La note de Claude est une information (sur la démo, un 9-10/10 part aussi).
 - **FTMO et live** : seuls les trades avec un accord **5/5** partent tout seuls (`meca_votes`: 5). Les autres sont envoyés, et tu décides avec les boutons. La démo prend tout (`meca_votes`: 0).
 - **Mécaniques** (`strategies.py`, mêmes règles que le backtest) :
-  - or : Range Balke, Dual Thrust, Haut/bas de la veille, Croisement EMA 20/50, Moyenne 200, Repli sur EMA 20, Supertrend 4h ;
-  - Nasdaq : Confluence 1h, Achat sur repli, Ouverture New York 5 et 60 min, Range New York, Supertrend 15m, Ichimoku 15m, CCI ±300, Moyenne 200, Dual Thrust, Zone de bruit, NR7 4h, Inside bar 4h.
+  - or : Range Balke, Dual Thrust, Haut/bas de la veille, Croisement EMA 20/50, Moyenne 200, Repli sur EMA 20, Supertrend 4h, NR7 journalier, Range New York + sens du jour, Zone de bruit ;
+  - Nasdaq : Confluence 1h, Achat sur repli, Ouverture New York 5, 15, 30 et 60 min, Range New York, Supertrend 15m, Ichimoku 15m, CCI ±300, Moyenne 200, Dual Thrust, Zone de bruit, NR7 4h, Inside bar 4h, Compression Bollinger/Keltner.
+- **Confirmation /5** : nombre d'autres stratégies du même marché qui ont déjà un trade (théorique) ouvert dans le même sens. Les 4 ouvertures de New York comptent pour une seule. Si 5 autres ou plus sont d'accord (`confirmation.seuil`), le trade part tout seul sur les comptes qui ont `risque_confirme` (FTMO : 25 $), **un seul par marché et par sens**. L'or 5/5 garde ses deux trades séparés (Confluence et Tendance) : au test, les réunir ralentit beaucoup FTMO.
 - Pas d'entrée avant 8h (Paris).
 
 ## Réglages (`config.json`, bloc `comptes`)
@@ -32,14 +33,15 @@ Le bot tourne sur GitHub Actions toutes les 5 minutes. Il lit les prix, calcule 
 | Code | Stratégie | Code | Stratégie |
 |---|---|---|---|
 | C3 | Confluence 30m (or) | RP | Achat sur repli |
-| T1 | Tendance 1h (or) | O5 / OH | Ouverture New York 5 / 60 min |
+| T1 | Tendance 1h (or) | O5 / OQ / OD / OH | Ouverture New York 5 / 15 / 30 / 60 min |
 | BK | Range Balke | RN | Range New York 8h45-9h05 |
 | DO / DN | Dual Thrust or / Nasdaq | ST / S4 | Supertrend 15m Nasdaq / 4h or |
 | HB | Haut/bas de la veille | IC | Ichimoku 15m |
 | EM | Croisement EMA 20/50 | CC | CCI ±300 |
-| M2 / MM | Moyenne 200 or / Nasdaq | ZN | Zone de bruit |
+| M2 / MM | Moyenne 200 or / Nasdaq | ZO / ZN | Zone de bruit or / Nasdaq |
 | RE | Repli sur EMA 20 | R4 / IB | NR7 4h / Inside bar 4h |
-| NC | Confluence 1h (Nasdaq) | | |
+| NC | Confluence 1h (Nasdaq) | CB | Compression Bollinger/Keltner |
+| N7 | NR7 journalier (or) | GN | Range New York + sens du jour (or) |
 
 ## Boutons sous chaque trade
 

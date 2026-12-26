@@ -938,10 +938,10 @@ def refus_limites(cfg, state, c, info, perte):
     return ""
 
 
-def taille(cfg, state, c, code, dist, marche, spec, info, spread=0.0, n_max=1, bouton=False):
+def taille(cfg, state, c, code, dist, marche, spec, info, spread=0.0, n_max=1, bouton=False, risque=None):
     """(nombre de positions, lot de chacune, perte totale au SL). 0 position si même le plus petit lot dépasse le risque."""
     d = cconf(cfg, c)
-    r = float(d["risques"].get(code) or 0)
+    r = float(risque or d["risques"].get(code) or 0)  # `risque` : trade confirmé par plusieurs stratégies
     a_la_main = bouton and r <= 0  # stratégie hors réglage, choisie avec le bouton : petit risque, ou le plus petit lot s'il reste acceptable
     if a_la_main:
         r = float(d["risque_bouton"])
@@ -1392,6 +1392,7 @@ TOLERANCE_MIN = 9      # une décision plus vieille que ça n'ouvre plus de trad
 ESSAIS_MIN = 10        # durée des nouveaux essais d'un ordre dont l'issue est inconnue
 # Test 21/12/2021 - 21/12/2026, frais compris, entrée 2 min après la bougie : (trades, % gagnants, résultat moyen en R)
 STATS_STRAT = {
+    "N7": (188, 51, 0.05), "GN": (1466, 39, 0.05), "ZO": (841, 41, 0.01), "OQ": (1446, 49, 0.03), "OD": (1231, 52, 0.03), "CB": (2001, 30, 0.03),
     "C3": (498, 55, 0.2), "T1": (384, 56, 0.18), "BK": (1419, 50, 0.04), "DO": (399, 55, 0.03), "HB": (926, 51, 0.03),
     "EM": (397, 23, 0.12), "M2": (327, 15, 0.16), "RE": (172, 47, 0.32), "S4": (131, 42, 0.14), "NC": (316, 51, 0.04),
     "RP": (198, 64, 0.11), "O5": (1941, 36, 0.05), "OH": (1052, 54, 0.03), "RN": (1861, 34, 0.05), "ST": (2576, 34, 0.05),
@@ -1506,7 +1507,7 @@ def ouvrir(cfg, state, c, sig):
         if abs(bid / sig["prix"] - 1) > 0.01:
             raise DemoError(f"prix {sym} trop différent du signal ({bid:.0f} contre {sig['prix']:.0f})")
         n, lot, perte = taille(cfg, state, c, code, sig["dist"], marche, spec, info, ask - bid, int(cconf(cfg, c)["positions"]) if code == "NC" else 1,
-                               bool(sig.get("bouton")))
+                               bool(sig.get("bouton")), (sig.get("rc") or {}).get(c))
         plan = sig.setdefault("plan", {}).get(c)  # après un ordre incertain : même nombre et même lot, donc même clé et même ordre
         if plan:
             n, lot = plan
@@ -1547,7 +1548,7 @@ def ouvrir(cfg, state, c, sig):
             prix = px_ or (ask if sg == 1 else bid)
     risque = abs(prix - sl) or sig["dist"]
     m["pos"][c][code] = dict(ids=ids, dir=sg, entree=prix, sl=sl, risque=risque, lot=round(total, 4), vp=vp, cent=est_cent(info), sym=sym,
-                             t=sig["t"], jour=sig["jour"], sid=sig["sid"], pas=sig["dist"], base=base)
+                             t=sig["t"], jour=sig["jour"], sid=sig["sid"], pas=sig["dist"], base=base, conf=bool((sig.get("rc") or {}).get(c)))
     sig.setdefault("entree", prix), sig.setdefault("sl", sl)
     return (f"{titre} · {argent(info['solde'], info)}\n   ✅ " + (f"{len(ids)} × " if len(ids) > 1 else "") + f"{lot_txt(total / len(ids))} lot à {pxr(prix)}"
             f" · SL {pxr(sl)} · perte au SL : {argent(risque * total * vp, info)}")
@@ -1726,6 +1727,50 @@ def mon_resultat(state, code, fini, now):
         send(f"👤 {ref_trade(v['tid'])} terminé\n*Ton résultat ({PRIS_TXT[n]}) : {rtxt(r1 if n == 1 else r3)}*")
 
 
+# ── confirmation : combien d'AUTRES stratégies du même marché ont un trade ouvert dans le même sens ──
+# Test 5 ans (entrée 2 min après la bougie) : (trades, % gagnants, résultat moyen en R) selon le nombre de confirmations : 0-1, 2, 3, 4, 5 et plus.
+FAMILLE = {"O5": "OU", "OQ": "OU", "OD": "OU", "OH": "OU"}  # les ouvertures de New York se ressemblent : elles comptent pour une seule
+STATS_CONF = {"or": [(2066, 40, 0.0), (1087, 41, 0.03), (950, 40, 0.04), (756, 46, 0.12), (1407, 48, 0.14)],
+              "55": [(25, 36, -0.34), (80, 52, 0.12), (155, 57, 0.17), (188, 57, 0.31), (434, 56, 0.2)],
+              "nas": [(6391, 32, 0.02), (4020, 35, 0.07), (3277, 36, 0.01), (2506, 38, 0.04), (3679, 49, 0.12)]}
+
+
+def seuil_conf(cfg):
+    return int((cfg.get("confirmation") or {}).get("seuil", 5))
+
+
+def confirmation(state, marche, sg, moi):
+    """Stratégies d'accord et contre au moment du signal, d'après leur trade théorique (suivi même si aucun compte ne le joue)."""
+    pour, contre, moi = {}, {}, FAMILLE.get(moi, moi)
+    sens = [(k, v["dir"]) for k, v in moteur_state(state)["virt"].items() if MARCHE.get(k) == marche]
+    if marche == "or":  # Confluence et Tendance or : seulement leurs trades 5/5
+        for x in (state.get("suivis") or {}).values():
+            t = x["trade"]
+            k = {("30m", "confluence"): "C3", ("1h", "tendance"): "T1"}.get((x["tf"], t.get("method", "confluence")))
+            if k and sum(map(bool, t.get("votes") or [])) == 5:
+                sens.append((k, t["dir"]))
+    for k, d in sens:
+        f = FAMILLE.get(k, k)
+        if f != moi:
+            (pour if d == sg else contre).setdefault(f, "Ouverture New York" if f == "OU" else NOMS_STRAT[k])
+    return dict(n=len(pour), pour=list(pour.values()), contre=list(contre.values()), note=max(1, min(5, len(pour))))
+
+
+def conf_txt(cf, groupe, court=False):
+    a = STATS_CONF[groupe][cf["note"] - 1]
+    t = f"🤝 Confirmation *{cf['note']}/5* · {cf['n']} autre{'s' if cf['n'] > 1 else ''} stratégie{'s' if cf['n'] > 1 else ''} d'accord, {len(cf['contre'])} contre"
+    if court:
+        return t
+    return t + (f"\n   ✅ {', '.join(cf['pour'])}" if cf["pour"] else "") + (f"\n   ❌ {', '.join(cf['contre'])}" if cf["contre"] else "") \
+        + f"\n   Au test, à ce niveau : {a[1]} % gagnants, {rtxt(a[2])} en moyenne"
+
+
+def deja_confirme(m, c, marche, sg):
+    """Un seul trade confirmé à la fois par marché et par sens (ouvert, ou ordre encore incertain)."""
+    return any(p.get("conf") and p["dir"] == sg and MARCHE[k] == marche for k, p in m["pos"][c].items()) or \
+        any(a[0] == c and (a[2].get("rc") or {}).get(c) and a[2]["dir"] == sg and MARCHE[a[2]["code"]] == marche for a in m["attente"])
+
+
 def moteur_marche(cfg, state, marche, codes, comptes, now):
     """Un marché : sorties, puis nouveaux signaux. Retourne la liste des pannes."""
     m, srv, pannes = moteur_state(state), server_now(now), []
@@ -1813,7 +1858,12 @@ def moteur_marche(cfg, state, marche, codes, comptes, now):
     faits = []
     for s in signaux:
         lignes_c = []
-        if marche == "nas" and important(cfg, state, s["code"]):  # accord /5 calculé avant l'ordre : il décide si le trade part tout seul
+        s["conf"] = confirmation(state, marche, s["dir"], s["code"])
+        s["confirme"] = s["conf"]["n"] >= seuil_conf(cfg)
+        joue = important(cfg, state, s["code"]) or s["confirme"] and any(compte_actif(cfg, state, c) and float(cconf(cfg, c).get("risque_confirme") or 0) > 0
+                                                                          and not deja_confirme(m, c, marche, s["dir"]) for c in ("ftmo", "live"))
+        s["complet"] = joue
+        if marche == "nas" and joue:  # accord /5 calculé avant l'ordre : il décide si le trade part tout seul
             try:
                 with compte_env(src):
                     s["votes"], s["ctx"] = contexte_nas(B, now, s["dir"])
@@ -1821,15 +1871,22 @@ def moteur_marche(cfg, state, marche, codes, comptes, now):
                 print(f"Accord impossible à calculer ({e}) : aucun ordre automatique")
         accord = sum(map(bool, s.get("votes") or []))
         for c in COMPTES:
-            if c in comptes and float(cconf(cfg, c)["risques"].get(s["code"]) or 0) > 0 and cconf(cfg, c)["auto"]:
-                if accord < int(cconf(cfg, c)["meca_votes"]):
+            d = cconf(cfg, c)
+            propre, rc = float(d["risques"].get(s["code"]) or 0), float(d.get("risque_confirme") or 0) if s["confirme"] else 0.0
+            if c in comptes and max(propre, rc) > 0 and d["auto"]:
+                if rc and deja_confirme(m, c, marche, s["dir"]):
+                    lignes_c.append((c, f"{COMPTES[c]['titre']} : pas de doublon, un trade confirmé est déjà ouvert dans ce sens"))
+                    continue
+                if rc:
+                    s.setdefault("rc", {})[c] = max(propre, rc)
+                elif accord < int(d["meca_votes"]):
                     lignes_c.append((c, f"{COMPTES[c]['titre']} : 👇 à toi de décider ({f'accord {accord}/5' if s.get('votes') else 'accord non calculé'})"))
                     continue
                 try:
                     lignes_c.append((c, ouvrir(cfg, state, c, s)))
                 except DemoError as e:
                     lignes_c.append((c, f"{COMPTES[c]['titre']} : ⚠️ {str(e)[:150]} · je réessaie au prochain passage"))
-                    m["attente"].append([c, now.isoformat(), json.loads(json.dumps({k: v for k, v in s.items() if k not in ("ctx", "votes")}))])
+                    m["attente"].append([c, now.isoformat(), json.loads(json.dumps({k: v for k, v in s.items() if k not in ("ctx", "votes", "conf")}))])
         faits.append((s, lignes_c))
     annoncer(cfg, state, marche, B, src, faits, sorties, now)
     return pannes
@@ -1877,10 +1934,10 @@ def annoncer(cfg, state, marche, B, src, faits, sorties, now):
     for s, lignes in faits:
         if not lignes:
             continue
-        if not important(cfg, state, s["code"]):
+        if not s.get("complet"):
             if cconf(cfg, "demo").get("messages", True):  # démo seulement : message court, sans sonnerie
                 send(f"{'🟢 *BUY' if s['dir'] == 1 else '🔴 *SELL'} {TITRE_MARCHE[marche]}* · {NOMS_STRAT[s['code']]}\n"
-                     + (f"Entrée : {pxr(s['entree'])} · ✋ SL : {pxr(s['sl'])}\n" if s.get("entree") else "") + "\n".join(x for _, x in lignes),
+                     + (f"Entrée : {pxr(s['entree'])} · ✋ SL : {pxr(s['sl'])}\n" if s.get("entree") else "") + conf_txt(s["conf"], marche, True) + "\n" + "\n".join(x for _, x in lignes),
                      buttons=pris_keyboard(s["tid"]), silencieux=True)
             continue
         votes, ctx, verdict, err = s.get("votes"), s.pop("ctx", ""), None, None
@@ -1914,6 +1971,8 @@ def message_signal(s, marche, lignes, votes, verdict, err):
     if s["code"] in SORTIES:
         out.append(f"⏰ Sortie {SORTIES[s['code']]}")
     out.append(f"📊 Test 5 ans : {stats_txt(s['code'])}")
+    if s.get("conf"):
+        out.append(conf_txt(s["conf"], marche))
     if votes:
         out.append(f"🗳️ Accord *{sum(votes)}/5* · " + " · ".join(("✅" if v else "❌") + lab for v, lab in zip(votes, VOTE_LABELS)))
     if verdict:
@@ -2031,10 +2090,7 @@ def run_moteur(cfg, state):
     if m["attente"]:
         pannes += reessayer(cfg, state, now)
     for marche in ("nas", "or"):
-        codes = [k for k in MARCHE if MARCHE[k] == marche and (any(float(cconf(cfg, c)["risques"].get(k) or 0) > 0 for c in comptes)
-                                                               or any(m["pos"][c].get(k) for c in COMPTES))]
-        if not codes:
-            continue
+        codes = [k for k in MARCHE if MARCHE[k] == marche]  # toutes : celles qu'aucun compte ne joue servent de confirmation
         try:
             pannes += moteur_marche(cfg, state, marche, codes, comptes, now)
         except DemoError as e:
@@ -2228,6 +2284,8 @@ def strategies_status(cfg, state):
             l = [f"{NOMS_STRAT[k]} {float(v):g} {u}" for k, v in d["risques"].items() if MARCHE.get(k, "or") == marche and float(v) > 0]
             if l:
                 out.append(f"• {nom} : " + " · ".join(l))
+        if float(d.get("risque_confirme") or 0) > 0:
+            out.append(f"• 🤝 Trade confirmé par {seuil_conf(cfg)} autres stratégies ou plus : {float(d['risque_confirme']):g} {u}, un seul par marché et par sens")
         for k, p in m["pos"][c].items():
             out.append(f"   ▶️ {NOMS_STRAT[k]} : {'BUY' if p['dir'] == 1 else 'SELL'} {lot_txt(p['lot'])} lot à {pxr(p['entree'])}, SL {pxr(p['sl'])}")
         par = {}
@@ -2266,7 +2324,7 @@ def moteur_test(cfg, state):
         for marche in ("or", "nas"):
             sym, _ = fiche(state, src, marche)
             B = None
-            for code in [k for k in MARCHE if MARCHE[k] == marche and any(float(cconf(cfg, c)["risques"].get(k) or 0) > 0 for c in COMPTES)]:
+            for code in [k for k in MARCHE if MARCHE[k] == marche]:
                 try:
                     if B is None:
                         srv = server_now(now)
@@ -3626,6 +3684,10 @@ def review_signal(df, x, t, tf, cfg, source, state, events=()):
         if same:
             extra += ("\n" if extra else "") + (f"ℹ️ Déjà {same} trade{'s' if same > 1 else ''} ouvert{'s' if same > 1 else ''} dans le même "
                                                "sens : si le marché se retourne, ils perdent ensemble.")
+        try:
+            extra += ("\n" if extra else "") + conf_txt(confirmation(state, "or", t["dir"], "C3" if method_of(t) == "confluence" else "T1"), "55" if cinq else "or")
+        except Exception as e:  # noqa: BLE001
+            print(f"Confirmation impossible ({e})")
         head = f"{'✅ *À PRENDRE · accord 5/5*' if cinq else TIER_LABEL[dec]} · Claude {note}/10"
         if t.get("news"):
             head = "⚡ *NEWS TRADE* · " + head
@@ -4201,7 +4263,7 @@ def _trade_from_json(t):
     return t
 
 
-BOT_VERSION = "4.3.1-cibles"
+BOT_VERSION = "4.4-confirmation"
 
 
 def load_cadre(cfg):
@@ -4232,9 +4294,11 @@ def alerte(state, cle, texte):
 CLAVIER = {"keyboard": [[{"text": "💼 Compte live"}, {"text": "🏆 FTMO"}], [{"text": "⚡ Démo"}, {"text": "🧩 Stratégies"}, {"text": "📊 Bilan"}]],
            "resize_keyboard": True, "is_persistent": True}
 NOUVEAU = "\n".join([
-    "🆕 *Bot mis à jour (v4.3.1) : pourcentage corrigé*",
-    "🎯 0 % = ton capital de départ, 100 % = ta cible. Exemple FTMO : 10 000 $ = 0 %, 10 500 $ = 50 %, 11 000 $ = 100 %.",
-    "Départs : FTMO 10 000 $ · Démo 100 000 $ · Live 100 $."])
+    "🆕 *Bot mis à jour (v4.4) : confirmation entre stratégies*",
+    "🤝 Chaque signal reçoit une note de confirmation sur 5 : le nombre d'autres stratégies déjà dans le même sens.",
+    "🏆 FTMO : quand 5 autres stratégies ou plus sont d'accord, le bot prend le trade tout seul (25 $ de risque), un seul par marché et par sens.",
+    "Les trades or 5/5 ne changent pas. Le reste : toujours toi, avec les boutons. Live : rien de nouveau en automatique.",
+    "⚡ Démo : 6 stratégies de plus. Les premiers jours, la note sera basse : le bot commence à compter maintenant."])
 
 
 def run_once(cfg, state):
