@@ -165,13 +165,15 @@
         "R4": 0.9,
         "ST": 0.6
       },
-      "stop_jour": 3,
-      "fermeture_jour": 4,
-      "stop_semaine": 6,
+      "stop_jour": 15,
+      "fermeture_jour": 100,
+      "stop_semaine": 50,
       "frein": 10,
       "arret_total": 40,
       "positions": 1,
-      "tp_seul": 4
+      "tp_seul": 4,
+      "lot_fixe": 0.01,
+      "un_seul_trade": true
     }
   },
   "confirmation": {

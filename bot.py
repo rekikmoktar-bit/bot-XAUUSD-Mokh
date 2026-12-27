@@ -928,9 +928,13 @@ def refus_limites(cfg, state, c, info, perte):
     e = etat_limites(cfg, state, c, info)
     if e["fermer"] or e["stop"]:
         return e["fermer"] or e["stop"]
+    d = cconf(cfg, c)
+    if d.get("un_seul_trade") and any(p["comment"].startswith(COMPTES[c]["tag"]) for p in _positions()):
+        return "un trade du bot est déjà ouvert sur ce compte"
+    if d.get("lot_fixe") and risque_ouvert(state, c, info) + perte >= info["equite"]:
+        return f"ton solde ne couvre pas la perte possible ({argent(perte, info)})"
     if c != "ftmo":
         return ""
-    d = cconf(cfg, c)
     pire = risque_ouvert(state, c, info) + perte
     if e["jour"] + pire > d["limite_jour"]:
         return f"il pourrait dépasser la limite du jour ({argent(d['limite_jour'])})"
@@ -942,6 +946,10 @@ def refus_limites(cfg, state, c, info, perte):
 def taille(cfg, state, c, code, dist, marche, spec, info, spread=0.0, n_max=1, bouton=False, risque=None):
     """(nombre de positions, lot de chacune, perte totale au SL). 0 position si même le plus petit lot dépasse le risque."""
     d = cconf(cfg, c)
+    if d.get("lot_fixe"):  # une position, toujours le même lot, quel que soit le solde
+        mini, lot = float(spec.get("volume_min") or 0.01), float(d["lot_fixe"])
+        un = (dist + max(spread, FRAIS[marche])) * valeur_point(spec, info)
+        return (1, lot, lot * un) if dist > 0 and lot >= mini - 1e-9 else (0, 0.0, mini * un)
     r = float(risque or d["risques"].get(code) or 0)  # `risque` : trade confirmé par plusieurs stratégies
     a_la_main = bouton and r <= 0  # stratégie hors réglage, choisie avec le bouton : petit risque, ou le plus petit lot s'il reste acceptable
     if a_la_main:
@@ -1264,13 +1272,18 @@ def live_message(cfg, state):
             for marche, codes in (("or", ("C3", "T1")), ("nas", ("RP", "R4", "ST"))):
                 sym, spec = fiche(state, "live", marche)
                 vp, mini = valeur_point(spec, info), float(spec.get("volume_min") or 0.01)
+                lf = cconf(cfg, "live").get("lot_fixe")
                 r = [f"{NOMS_STRAT[k]} {argent(cconf(cfg, 'live')['risques'].get(k, 0) / 100 * info['solde'], info)}" for k in codes]
                 lignes.append(f"• {sym.replace('_', ' ')} : 1 lot gagne ou perd {argent(vp, info)} par {'$' if marche == 'or' else 'point'} de mouvement"
-                              f"\n   risque par signal : " + " · ".join(r))
+                              + ("" if lf else "\n   risque par signal : " + " · ".join(r)))
                 code, sl_, nom, unite = ("C3", 26, "l'or", "$") if marche == "or" else ("R4", 200, "le Nasdaq", "points")  # SL habituels
-                if taille(cfg, state, "live", code, sl_, marche, spec, info)[0] < 1:
+                if lf and lf < mini - 1e-9:
+                    lignes.append(f"   ⚠️ Pas de trade : le plus petit lot est {mini:g}, au-dessus de ton lot de {lot_txt(lf)}.")
+                elif lf:
+                    lignes.append(f"   {lot_txt(lf)} lot par trade 5/5 : avec un SL de {sl_} {unite}, il perd {argent(vp * lf * sl_, info)}.")
+                elif taille(cfg, state, "live", code, sl_, marche, spec, info)[0] < 1:
                     lignes.append(f"   ⚠️ Solde trop petit pour {nom} : avec un SL de {sl_} {unite}, le plus petit lot ({mini:g}) perd {argent(vp * mini * sl_, info)}. "
-                                  "Ces trades seront refusés." + ("" if est_cent(info) else " Un compte *Cent* règle ce problème pour l'or."))
+                                  "Ces trades seront refusés.")
     except DemoError as e:
         return f"⚠️ 💼 *Compte live* : {str(e)[:250]}", {"inline_keyboard": [bouton("⏸ Éteindre", "l|off")]} if on else None
     txt = statut(cfg, state, "live") + "\n\n" + "\n".join(lignes)
@@ -1288,7 +1301,8 @@ def live_action(cfg, state, action):
         s["demande"] = now
         d = cconf(cfg, "live")
         return "\n".join(["⚠️ *Argent réel : tu confirmes ?*", "",
-                          "Le bot passera tout seul, sur ton vrai compte, les trades or 5/5 et les stratégies Nasdaq choisies.",
+                          "Le bot passera tout seul, sur ton vrai compte, les trades 5/5"
+                          + (f" : 1 position de {lot_txt(d['lot_fixe'])} lot, un seul trade ouvert à la fois. Un SL touché coûte souvent 20 à 40 $." if d.get("lot_fixe") else "."),
                           f"Arrêts : -{d['stop_jour']:g} % sur la journée, -{d['stop_semaine']:g} % sur la semaine, -{d['arret_total']:g} % depuis le plus haut.",
                           "Ces arrêts limitent les pertes, ils ne les empêchent pas : un gap peut faire perdre plus que le SL.",
                           "N'y laisse que de l'argent que tu peux perdre en entier."]), {
@@ -2281,9 +2295,9 @@ def strategies_status(cfg, state):
             continue
         d = cconf(cfg, c)
         u = "$" if d["unite"] == "usd" else "%"
-        out += ["", f"{inf['titre']} · risque par signal"]
+        out += ["", f"{inf['titre']} · " + (f"{lot_txt(d['lot_fixe'])} lot fixe, 1 seul trade à la fois, seulement les 5/5" if d.get("lot_fixe") else "risque par signal")]
         for marche, nom in (("or", "Or"), ("nas", "Nasdaq")):
-            l = [f"{NOMS_STRAT[k]} {float(v):g} {u}" for k, v in d["risques"].items() if MARCHE.get(k, "or") == marche and float(v) > 0]
+            l = [NOMS_STRAT[k] + ("" if d.get("lot_fixe") else f" {float(v):g} {u}") for k, v in d["risques"].items() if MARCHE.get(k, "or") == marche and float(v) > 0]
             if l:
                 out.append(f"• {nom} : " + " · ".join(l))
         if float(d.get("risque_confirme") or 0) > 0:
@@ -4265,7 +4279,7 @@ def _trade_from_json(t):
     return t
 
 
-BOT_VERSION = "4.4.1-live-1-position"
+BOT_VERSION = "4.4.2-live-lot-fixe"
 
 
 def load_cadre(cfg):
@@ -4296,10 +4310,10 @@ def alerte(state, cle, texte):
 CLAVIER = {"keyboard": [[{"text": "💼 Compte live"}, {"text": "🏆 FTMO"}], [{"text": "⚡ Démo"}, {"text": "🧩 Stratégies"}, {"text": "📊 Bilan"}]],
            "resize_keyboard": True, "is_persistent": True}
 NOUVEAU = "\n".join([
-    "🆕 *Bot mis à jour (v4.4.1) : une seule position sur le live*",
-    "💼 Compte live : 1 position par trade, jamais 4. Sur l'or (Confluence, Tendance), elle vise TP4.",
-    "✋ Le SL monte quand même : à l'entrée après TP1, à TP1 après TP2, à TP2 après TP3.",
-    "🏆 FTMO et ⚡ Démo ne changent pas. Le live reste éteint tant que tu ne l'actives pas."])
+    "🆕 *Bot mis à jour (v4.4.2) : lot fixe sur le live*",
+    "💼 Compte live : chaque trade 5/5 part avec 1 position de 0,01 lot, quel que soit le solde. Un seul trade du bot ouvert à la fois.",
+    "✋ Après une perte de 15 % dans la journée, pas de nouveau trade avant le lendemain. À -40 % depuis le plus haut, le live ferme tout et s'éteint.",
+    "Le live reste éteint tant que tu ne l'actives pas (💼 Compte live → Activer → Oui). FTMO et ⚡ Démo ne changent pas."])
 
 
 def run_once(cfg, state):
