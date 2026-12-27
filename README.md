@@ -7,12 +7,12 @@ Le bot tourne sur GitHub Actions toutes les 5 minutes. Il lit les prix, calcule 
 | Compte | But | Risque par signal | Arrêts automatiques |
 |---|---|---|---|
 | 🏆 FTMO | atteindre 11 000 $ avec le moins de risque possible | 75 $ (or 5/5, Achat sur repli), 25 $ (NR7 4h), 10 $ (Supertrend 15m), 25 $ (trade confirmé) | jour 200 $ (tout fermé à 280 $), semaine 300 $ (tout fermé), total 900 $, objectif 11 000 $ |
-| 💼 Live (argent réel) | petit capital, lot flexible | 3 % (or 5/5), 1,8 %, 0,9 %, 0,6 % du solde | jour 3 % (tout fermé à 4 %), semaine 6 %, 40 % sous le plus haut : le live s'éteint |
+| 💼 Live (argent réel) | trades 5/5 seulement | 1 position de 0,01 lot fixe, un seul trade à la fois | jour : pas de nouveau trade après -15 %, semaine 50 %, 40 % sous le plus haut : tout est fermé et le live s'éteint |
 | ⚡ Démo | compte joker : toutes les stratégies | 0,5 à 5 % du solde | aucun |
 
-- **Lot** : risque ÷ perte du plus petit lot jusqu'au SL, recalculé à chaque trade avec la fiche du symbole chez ton broker (compte standard ou Cent). Si même le plus petit lot risque trop, le trade est refusé.
+- **Lot** : risque ÷ perte du plus petit lot jusqu'au SL, recalculé à chaque trade avec la fiche du symbole chez ton broker . Si même le plus petit lot risque trop, le trade est refusé.
 - **Or 5/5** : 1 à 4 positions (TP1 à TP4), autant que le risque le permet.
-- **Live : une seule position par trade** (`positions`: 1). Sur l'or 5/5, elle vise TP4 (`tp_seul`: 4) et son SL monte à chaque TP touché.
+- **Live : 1 position de 0,01 lot** (`lot_fixe`), un seul trade du bot ouvert à la fois (`un_seul_trade`). Sur l'or 5/5, elle vise TP4 (`tp_seul`: 4) et son SL monte à chaque TP touché.
 - **Live** : aucun ordre tant que tu n'as pas appuyé sur « 💼 Compte live », puis « Activer », puis « Oui ». Il s'éteint tout seul si le compte relié change ou si le gain affiché par le broker ne correspond pas au calcul du lot.
 - Un compte refuse tout ordre s'il n'est pas du bon type (démo, FTMO, réel).
 - Le bot ne ferme jamais tes trades passés à la main, mais il compte leur risque dans les limites FTMO.
