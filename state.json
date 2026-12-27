@@ -2592,21 +2592,21 @@
  "cadre_ko": 0,
  "plan": {
   "biais": "vente",
-  "resume": "Biais vente : D1, momentum 60 jours et H4 sont baissiers, seule la H1 est haussi\u00e8re. La nuit n'a rien chang\u00e9 : l'Asie a boug\u00e9 de 2 $ seulement (3 635.93 \u00e0 3 637.93), et les plus hauts et plus bas de la veille ne sont pas touch\u00e9s. Aujourd'hui c'est No\u00ebl, sans annonce USD et sans doute peu de liquidit\u00e9, donc l'or peut rester coinc\u00e9 dans son range ou faire un mouvement brusque sans suite.",
-  "achat": "Achat contre le biais, seulement apr\u00e8s une cl\u00f4ture H1 au-dessus de 3 662.66 (haut de la veille 3 661.93 d\u00e9pass\u00e9) avec tenue sur ce niveau, objectif 3 710.06 ; sous 3 662.66, pas d'achat.",
-  "vente": "Vente sur rejet de la zone 3 649\u20133 663 (haut H1 3 649.46, haut de s\u00e9ance 3 662.66, o\u00f9 les stops sont regroup\u00e9s), ou sur cl\u00f4ture H1 sous 3 607.86 avec objectif 3 569.5 ; invalidation par une cl\u00f4ture H1 au-dessus de 3 662.66.",
+  "resume": "Trois tendances sur quatre sont baissi\u00e8res (D1, momentum 60 jours, H4) ; seule la H1 est haussi\u00e8re, donc le biais de vente reste prudent. Le prix remonte sous la r\u00e9sistance 3 636\u20133 655 $ et le march\u00e9 vient de rouvrir (range de 0.08 ATR), donc il faut attendre Londres pour confirmer.",
+  "achat": "Achat contre la tendance de fond, donc plus risqu\u00e9 : seulement apr\u00e8s une cl\u00f4ture H1 au-dessus de 3 654.93 (haut de la s\u00e9ance pr\u00e9c\u00e9dente), avec pour objectif 3 680.23. Autre option : un rejet net du support 3 600.13 (m\u00e8che sous 3 600 puis cl\u00f4ture H1 au-dessus).",
+  "vente": "Vendre apr\u00e8s un rejet de la zone 3 636\u20133 655 (m\u00e8che au-dessus puis cl\u00f4ture H1 sous 3 636.23), ou apr\u00e8s une cl\u00f4ture H1 sous 3 620.33 avec objectif 3 600.13 puis 3 561.73. Si la cl\u00f4ture H1 passe au-dessus de 3 654.93, le sc\u00e9nario de vente est annul\u00e9.",
   "niveaux": [
-   "3 662.66 : haut de la s\u00e9ance, stops probables au-dessus, invalide la vente si cl\u00f4ture H1 au-dessus",
-   "3 649.46 : haut H1 r\u00e9cent, premier niveau de rejet possible",
-   "3 627.16 : haut de la s\u00e9ance pr\u00e9c\u00e9dente et zone de 3 629.36 (sommet H1), support devenu r\u00e9sistance possible",
-   "3 607.86 : bas de la s\u00e9ance, une cl\u00f4ture H1 dessous ouvre la baisse",
-   "3 569.5 : double plancher (3 569.46 et 3 569.56), stops probables en dessous"
+   "3 654.93 : haut de la s\u00e9ance pr\u00e9c\u00e9dente et sommet H1, ordres stop probables au-dessus",
+   "3 636.23 : haut de la s\u00e9ance en cours, d\u00e9j\u00e0 test\u00e9 trois fois en H1",
+   "3 620.33 : dernier creux H1, sa cassure confirmerait la vente",
+   "3 600.13 : bas de la s\u00e9ance pr\u00e9c\u00e9dente et chiffre rond, stops group\u00e9s",
+   "3 561.73 : plus bas des 5 derni\u00e8res s\u00e9ances"
   ],
-  "eviter": "\u00c9vitez le milieu du range entre 3 607.86 et 3 649, o\u00f9 le prix se trouve (3 637.43), et les premiers mouvements brusques peu liquides de No\u00ebl ; r\u00e9duisez la taille ou restez \u00e0 l'\u00e9cart si Londres ne donne pas de direction claire.",
-  "lecons": "L'\u00e9chantillon des derni\u00e8res 24 h est trop petit pour conclure : les deux trades envoy\u00e9s ont perdu (-1R chacun), alors que les gagnants \u00e9taient surtout des signaux silencieux (Tendance H1, Order block 5m), et sur 30 jours Confluence Pro 5m reste n\u00e9gatif (-6.36R sur 46 trades).",
-  "fait": "2026-12-24",
+  "eviter": "Ne pas trader avant l'ouverture de Londres (environ 9h Paris) : le march\u00e9 est tr\u00e8s \u00e9troit et aucune annonce USD n'est pr\u00e9vue. \u00c9viter aussi le milieu de zone 3 620\u20133 636, o\u00f9 les signaux sont contradictoires.",
+  "lecons": "Aucun trade cl\u00f4tur\u00e9 ces derni\u00e8res 24 h, donc impossible de comparer gagnants et perdants du jour ; sur 30 jours, Confluence Pro 15m (+1.30R) et Tendance H1 (+1.34R) restent positifs, tandis que Confluence Pro 5m (-6.36R) et Carnet d'ordre 5m (-4.33R) sont n\u00e9gatifs.",
+  "fait": "2026-12-27",
   "votes": "Tendance D1 baissi\u00e8re \u00b7 momentum 60 jours n\u00e9gatif \u00b7 H4 baissi\u00e8re \u00b7 H1 haussi\u00e8re",
-  "quand": "25/12 08:01"
+  "quand": "27/12 21:31"
  },
  "plan_essais": 0,
  "matin": "2026-12-25",
