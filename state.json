@@ -2351,7 +2351,7 @@
  },
  "version": "4.4.2-live-lot-fixe",
  "warned": [],
- "tg_offset": 541853572,
+ "tg_offset": 541853575,
  "calage": [
   [
    1798134660,
@@ -2966,7 +2966,27 @@
   "trades": []
  },
  "live": {
-  "trades": {}
+  "trades": {},
+  "symboles": {
+   "or": "XAUUSD.s",
+   "nas": "NAS100.s"
+  },
+  "symboles_pour": "b6eaf316",
+  "allume": true,
+  "empreinte": "b6eaf316",
+  "depuis": "27/12/2026 01:31",
+  "depart": 100.0,
+  "empreinte_ref": "b6eaf316",
+  "jour": {
+   "date": "2026-12-27",
+   "solde": 100.0
+  },
+  "semaine": {
+   "date": "2026-12-21",
+   "solde": 100.0
+  },
+  "sommet": 100.0,
+  "echecs": 0
  },
  "moteur": {
   "vu": {},
