@@ -2788,7 +2788,12 @@
     "digits": 2
    }
   },
-  "symbole": "XAUUSD.s"
+  "symbole": "XAUUSD.s",
+  "symboles": {
+   "nas": "NAS100.s",
+   "or": "XAUUSD.s"
+  },
+  "symboles_pour": "721b6956"
  },
  "news_chiffres": {},
  "ftmo": {
@@ -2852,14 +2857,14 @@
    }
   },
   "jour": {
-   "date": "2026-12-27",
+   "date": "2026-12-28",
    "solde": 9967.17
   },
   "echecs": 0,
   "symbole": "XAUUSD",
   "empreinte_ref": "8317ff4a",
   "semaine": {
-   "date": "2026-12-21",
+   "date": "2026-12-28",
    "solde": 9967.17
   },
   "sommet": 9967.17
@@ -2898,11 +2903,11 @@
   "depart": 100.0,
   "empreinte_ref": "b6eaf316",
   "jour": {
-   "date": "2026-12-27",
+   "date": "2026-12-28",
    "solde": 100.0
   },
   "semaine": {
-   "date": "2026-12-21",
+   "date": "2026-12-28",
    "solde": 100.0
   },
   "sommet": 100.0,
