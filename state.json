@@ -2470,10 +2470,6 @@
  "tg_offset": 541853575,
  "calage": [
   [
-   1798437964,
-   24.01
-  ],
-  [
    1798438263,
    24.47
   ],
@@ -2516,6 +2512,10 @@
   [
    1798441302,
    23.37
+  ],
+  [
+   1798441557,
+   22.43
   ]
  ],
  "calage_trades": {
@@ -2600,10 +2600,6 @@
  },
  "calage_hl": [
   [
-   1798437964,
-   -2.07
-  ],
-  [
    1798438263,
    -2.81
   ],
@@ -2646,15 +2642,19 @@
   [
    1798441302,
    -1.39
+  ],
+  [
+   1798441557,
+   -2.43
   ]
  ],
  "suivis": {},
  "cadre_ko": 0,
  "plan": {
   "biais": "vente",
-  "resume": "Trois tendances sur quatre sont baissi\u00e8res (D1, momentum 60 jours, H4) ; seule la H1 est haussi\u00e8re, donc le biais de vente reste prudent. Le prix remonte sous la r\u00e9sistance 3 636\u20133 655 $ et le march\u00e9 vient de rouvrir (range de 0.08 ATR), donc il faut attendre Londres pour confirmer.",
-  "achat": "Achat contre la tendance de fond, donc plus risqu\u00e9 : seulement apr\u00e8s une cl\u00f4ture H1 au-dessus de 3 654.93 (haut de la s\u00e9ance pr\u00e9c\u00e9dente), avec pour objectif 3 680.23. Autre option : un rejet net du support 3 600.13 (m\u00e8che sous 3 600 puis cl\u00f4ture H1 au-dessus).",
-  "vente": "Vendre apr\u00e8s un rejet de la zone 3 636\u20133 655 (m\u00e8che au-dessus puis cl\u00f4ture H1 sous 3 636.23), ou apr\u00e8s une cl\u00f4ture H1 sous 3 620.33 avec objectif 3 600.13 puis 3 561.73. Si la cl\u00f4ture H1 passe au-dessus de 3 654.93, le sc\u00e9nario de vente est annul\u00e9.",
+  "resume": "Le sens privil\u00e9gi\u00e9 reste la VENTE : les tendances D1, 60 jours, H4 et H1 sont toutes baissi\u00e8res. Cette nuit, le prix a d\u00e9pass\u00e9 le haut et le bas de la veille. Il est mont\u00e9 \u00e0 3 645.49, sous la r\u00e9sistance 3 654.93, puis a chut\u00e9 vers 3 585.89 et se trouve \u00e0 3 603.69. La H1 est pass\u00e9e de haussi\u00e8re \u00e0 baissi\u00e8re. Aucune annonce US aujourd'hui, donc le mouvement d\u00e9pendra surtout de Londres.",
+  "achat": "Achat contre la tendance, donc risqu\u00e9 : seulement apr\u00e8s un rejet net de 3 600.13 ou du bas Asie 3 585.89 (m\u00e8che sous le niveau puis cl\u00f4ture H1 au-dessus), avec un objectif prudent \u00e0 3 620.33. Un achat plus solide demanderait une cl\u00f4ture H1 au-dessus de 3 654.93, objectif 3 680.23.",
+  "vente": "Vente si une cl\u00f4ture H1 passe sous 3 600.13 (cassure confirm\u00e9e), avec objectif 3 561.73 (le bas de la semaine, 3 568.89, est sur le chemin). Autre option : un rebond vers 3 636 rejet\u00e9 (m\u00e8che au-dessus, puis cl\u00f4ture H1 sous 3 636.23). Le sc\u00e9nario de vente est annul\u00e9 par une cl\u00f4ture H1 au-dessus de 3 654.93.",
   "niveaux": [
    "3 654.93 : haut de la s\u00e9ance pr\u00e9c\u00e9dente et sommet H1, ordres stop probables au-dessus",
    "3 636.23 : haut de la s\u00e9ance en cours, d\u00e9j\u00e0 test\u00e9 trois fois en H1",
@@ -2662,15 +2662,15 @@
    "3 600.13 : bas de la s\u00e9ance pr\u00e9c\u00e9dente et chiffre rond, stops group\u00e9s",
    "3 561.73 : plus bas des 5 derni\u00e8res s\u00e9ances"
   ],
-  "eviter": "Ne pas trader avant l'ouverture de Londres (environ 9h Paris) : le march\u00e9 est tr\u00e8s \u00e9troit et aucune annonce USD n'est pr\u00e9vue. \u00c9viter aussi le milieu de zone 3 620\u20133 636, o\u00f9 les signaux sont contradictoires.",
+  "eviter": "Ne pas trader avant l'ouverture de Londres (vers 9h) : le march\u00e9 est encore calme. \u00c9viter aussi le milieu de zone 3 620\u20133 636, o\u00f9 les signaux se contredisent, et ne pas courir apr\u00e8s la baisse d\u00e9j\u00e0 faite cette nuit.",
   "lecons": "Aucun trade cl\u00f4tur\u00e9 ces derni\u00e8res 24 h, donc impossible de comparer gagnants et perdants du jour ; sur 30 jours, Confluence Pro 15m (+1.30R) et Tendance H1 (+1.34R) restent positifs, tandis que Confluence Pro 5m (-6.36R) et Carnet d'ordre 5m (-4.33R) sont n\u00e9gatifs.",
   "fait": "2026-12-27",
-  "votes": "Tendance D1 baissi\u00e8re \u00b7 momentum 60 jours n\u00e9gatif \u00b7 H4 baissi\u00e8re \u00b7 H1 haussi\u00e8re",
-  "quand": "27/12 21:31"
+  "votes": "Tendance D1 baissi\u00e8re \u00b7 momentum 60 jours n\u00e9gatif \u00b7 H4 baissi\u00e8re \u00b7 H1 baissi\u00e8re",
+  "quand": "28/12 08:05"
  },
  "plan_essais": 0,
- "matin": "2026-12-25",
- "matin_essais": 1,
+ "matin": "2026-12-28",
+ "matin_essais": 0,
  "pris": {
   "15m|2026-12-18T13:15:00+00:00": 3,
   "15m|ob|2026-12-18T16:30:00+00:00": 3,
@@ -3003,13 +3003,13 @@
  },
  "moteur": {
   "vu": {
-   "RP": "2026-12-28 09:00:00",
-   "O5": "2026-12-28 09:00:00",
-   "R4": "2026-12-28 09:00:00",
-   "IB": "2026-12-28 09:00:00",
-   "BK": "2026-12-28 09:00:00",
-   "DO": "2026-12-28 09:00:00",
-   "GN": "2026-12-28 09:00:00",
+   "RP": "2026-12-28 09:05:00",
+   "O5": "2026-12-28 09:05:00",
+   "R4": "2026-12-28 09:05:00",
+   "IB": "2026-12-28 09:05:00",
+   "BK": "2026-12-28 09:05:00",
+   "DO": "2026-12-28 09:05:00",
+   "GN": "2026-12-28 09:05:00",
    "ST": "2026-12-28 09:00:00",
    "IC": "2026-12-28 09:00:00",
    "CC": "2026-12-28 09:00:00",
@@ -3039,7 +3039,7 @@
     "tp": null,
     "jour": "2026-12-28",
     "ts": "2026-12-28 09:00:00",
-    "vu": "2026-12-28 09:01:00",
+    "vu": "2026-12-28 09:04:00",
     "n": 0,
     "tid": "m30|HB|2026-12-28T07:00:00+00:00"
    },
@@ -3051,7 +3051,7 @@
     "tp": null,
     "jour": "2026-12-28",
     "ts": "2026-12-28 09:00:00",
-    "vu": "2026-12-28 09:01:00",
+    "vu": "2026-12-28 09:04:00",
     "n": 0,
     "tid": "m30|N7|2026-12-28T07:00:00+00:00"
    },
@@ -3063,7 +3063,7 @@
     "tp": null,
     "jour": "2026-12-28",
     "ts": "2026-12-28 09:00:00",
-    "vu": "2026-12-28 09:01:00",
+    "vu": "2026-12-28 09:04:00",
     "n": 0,
     "tid": "h1|EM|2026-12-28T07:00:00+00:00"
    }
