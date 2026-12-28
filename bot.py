@@ -659,17 +659,18 @@ COMPTES = {
     "demo": dict(nom="Démo", titre="⚡ *Démo*", tag="XB", bouton="x", icone="⚡", env=("BROKERSOCKET_ACCOUNT_ID", "")),
 }
 COMPTE_COMMUN = {
-    "actif": False, "auto": True, "auto_votes": 5, "auto_niveaux": [], "bouton": True, "unite": "pct", "risques": {}, "risque_bouton": 0,
+    "actif": False, "auto": True, "auto_votes": 5, "auto_niveaux": [], "bouton": True, "strategies": [], "confirme": True,
     "meca_votes": 5,                    # stratégies mécaniques : accord minimum pour partir tout seul ; en dessous, tu décides avec le bouton (0 = toujours automatique)
     "tp_seul": 4,                       # si "positions" = 1 : TP visé par l'unique position (le SL monte quand même à chaque TP touché)
     "positions": 4, "tp4_r": 4.0,       # or 5/5 : de 1 à 4 positions (TP1 à TP4), autant que le risque le permet
     "ecart_max_r": 0.5,                 # refus si le prix est déjà parti de plus de 0,5R vers le TP1
     "age_max_minutes": 240,             # bouton refusé si le trade a plus de 4 h
     "lots_max": {"or": 10.0, "nas": 100.0},
-    "tp_multi": [],                     # stratégies or avec TP1 à TP4 et SL qui monte (avec `lot_base`)
+    "lot_fixe": 0, "lot_palier": 2000,  # lot de chaque position : fixe, ou 0,01 par tranche de solde
 }
 FRAIS = {"or": 0.40, "nas": 1.5}        # spread compté dans le calcul du risque (au minimum)
 DEMO = {"cfg": None, "state": None}     # contexte du passage en cours (rempli par contexte)
+TP_MULTI = ("BK", "DO", "HB", "N7", "GN", "ZO", "RE", "S4", "NC")  # un TP par position (1R, 2R…), le SL monte à chaque TP ; les autres sortent sur leur signal
 EN_COURS = {"c": "demo"}                # compte visé par les appels Brokersocket
 
 
@@ -953,55 +954,31 @@ def refus_limites(cfg, state, c, info, perte, bouton=False):
     return ""
 
 
-def lot_regle(d, solde):
-    """Lot total d'un trade : `lot_base` au solde de départ, puis ±0,01 par tranche de `lot_palier` $ gagnée ou perdue."""
-    return max(round(float(d["lot_base"]) + 0.01 * np.floor((solde - float(d["depart"])) / float(d["lot_palier"]) + 1e-9), 2), 0.01)
+def lots_compte(cfg, c, dist, marche, spec, info, spread):
+    """(lots de chaque position, perte totale au SL). Même règle pour tous les trades, quels que soient la note et le SL :
+    `positions` × `lot_fixe`, ou `positions` × 0,01 lot par tranche de `lot_palier` $ de solde. Jamais sous le minimum du broker."""
+    d, pas = cconf(cfg, c), float(spec.get("volume_step") or 0.01)
+    lot = float(d["lot_fixe"]) if d.get("lot_fixe") else 0.01 * np.floor(info["solde"] / float(d["lot_palier"]) + 1e-9)
+    lot = min(lot, float(d["lots_max"][marche]), float(spec.get("volume_max") or 1e9))
+    lot = max(round(np.floor(lot / pas + 1e-6) * pas, 4), float(spec.get("volume_min") or pas))
+    n = int(d["positions"])
+    return [float(lot)] * n, n * lot * (dist + max(spread, FRAIS[marche])) * valeur_point(spec, info)
 
 
-def lots_regle(cfg, solde, dist, spec, info, spread, multi):
-    """Or de la démo : (lots de chaque position, perte totale au SL). Toujours le lot de la règle, jamais réduit.
-    `multi` : réparti sur TP1 à TP4 ; sinon une seule position."""
-    d, pas = cconf(cfg, "demo"), float(spec.get("volume_step") or 0.01)
-    mini = max(float(spec.get("volume_min") or pas), pas)
-    total = min(max(lot_regle(d, solde), mini), float(spec.get("volume_max") or 1e9), float(d["lots_max"]["or"]))
-    n = max(min(4, int(total / mini + 1e-9)), 1) if multi else 1
-    crans = int(total / pas + 1e-9)
-    lots = [round((crans // n + (k < crans % n)) * pas, 4) for k in range(n)]  # le reste va aux premiers TP
-    return lots, sum(lots) * (dist + max(spread, FRAIS["or"])) * valeur_point(spec, info)
+def tenir_limites(cfg, state, c, info, lots, perte, bouton):
+    """(lots, perte, raison du refus ou ''). Si une limite de perte serait dépassée, des positions sont retirées avant de refuser."""
+    un, why = perte / len(lots), ""
+    for n in range(len(lots), 0, -1):
+        why = refus_limites(cfg, state, c, info, un * n, bouton)
+        if not why:
+            return lots[:n], un * n, ""
+        if not why.startswith("il pourrait dépasser"):
+            break
+    return lots, perte, why
 
 
 def lots_txt(lots):
     return f"{lot_txt(lots[0])} lot" if len(lots) == 1 else f"{len(lots)} × {lot_txt(lots[0])} lot" if len(set(lots)) == 1 else f"{lot_txt(sum(lots))} lot en {len(lots)} positions"
-
-
-def taille(cfg, state, c, code, dist, marche, spec, info, spread=0.0, n_max=1, bouton=False, risque=None):
-    """(nombre de positions, lot de chacune, perte totale au SL). Si le risque prévu est plus petit que ce que coûte le plus petit lot,
-    le trade est pris avec le plus petit lot. 0 position seulement si la stratégie n'a aucun risque réglé ou si le SL est invalide."""
-    d = cconf(cfg, c)
-    if d.get("lot_fixe"):  # une position, toujours le même lot, quel que soit le solde
-        lot = max(float(d["lot_fixe"]), float(spec.get("volume_min") or 0.01))  # le broker impose parfois un minimum plus grand
-        un = (dist + max(spread, FRAIS[marche])) * valeur_point(spec, info)
-        return (1, lot, lot * un) if dist > 0 else (0, 0.0, 0.0)
-    r = float(risque or d["risques"].get(code) or 0)  # `risque` : trade confirmé par plusieurs stratégies
-    a_la_main = bouton and r <= 0  # stratégie hors réglage, choisie avec le bouton : petit risque
-    if a_la_main:
-        r = float(d["risque_bouton"])
-    if r <= 0 or dist <= 0:
-        return 0, 0.0, 0.0
-    if d["unite"] == "pct":
-        r = r / 100 * info["solde"]
-        sommet = float(cstate(state, c).get("sommet") or 0)
-        if d.get("frein") and info["solde"] < sommet * (1 - d["frein"] / 100):
-            r /= 2  # lot divisé par 2 tant que le solde est nettement sous son plus haut
-    pas = float(spec.get("volume_step") or 0.01)
-    mini = max(float(spec.get("volume_min") or pas), pas)
-    maxi = min(float(spec.get("volume_max") or 1e9), float(d["lots_max"][marche]))
-    un = (dist + max(spread, FRAIS[marche])) * valeur_point(spec, info)  # perte de 1 lot
-    n = min(n_max, int(r / (un * mini) + 1e-9))
-    if n < 1:
-        return 1, mini, un * mini
-    lot = round(min(np.floor(r / n / un / pas + 1e-9) * pas, maxi), 4)
-    return n, float(lot), n * lot * un
 
 
 # ── ordres ──
@@ -1153,12 +1130,9 @@ def plan_or(cfg, state, c, t, tf, info, spec, bid, ask, bouton=False):
         return [], 0.0, f"le prix ({px(prix)}) est déjà au SL"
     if not bouton and ((t["tp1"] - prix) * sg <= 0 or (prix - t["entry"]) * sg > d["ecart_max_r"] * t["risk"]):
         return [], 0.0, f"le prix ({px(prix)}) est déjà parti vers le TP1"
-    if d.get("lot_base"):
-        lots, perte = lots_regle(cfg, info["solde"], dist, spec, info, ask - bid, True)
-    else:  # SL devenu très proche : le lot est calculé sur au moins la moitié du SL d'origine
-        n, lot, _ = taille(cfg, state, c, code_or(tf, method_of(t)), max(dist, 0.5 * t["risk"]), "or", spec, info, ask - bid, int(d["positions"]))
-        lots, perte = [lot] * n, n * lot * (dist + max(ask - bid, FRAIS["or"])) * valeur_point(spec, info)
-    return lots, perte, refus_limites(cfg, state, c, info, perte, bouton)
+    lots, perte = lots_compte(cfg, c, dist, "or", spec, info, ask - bid)
+    lots, perte, why = tenir_limites(cfg, state, c, info, lots, perte, bouton)
+    return lots, perte, why
 
 
 def executer(cfg, state, c, tid, mode):
@@ -1207,12 +1181,8 @@ def executer(cfg, state, c, tid, mode):
                 rangs = [int(d["tp_seul"]) - 1 if int(d["tp_seul"]) - 1 in libres else libres[-1]]
             else:
                 rangs = libres[:len(lots)]
-                if len(rangs) < len(lots) and d.get("lot_base"):  # moins de TP : le lot total de la règle est gardé
-                    crans, q = round(sum(lots) * 100), len(rangs)
-                    lots = [round((crans // q + (k < crans % q)) / 100, 2) for k in range(q)]
-                else:
-                    perte *= sum(lots[:len(rangs)]) / sum(lots)
-                    lots = lots[:len(rangs)]
+                perte *= len(rangs) / len(lots)
+                lots = lots[:len(rangs)]
             n = len(rangs)
             for k, rang in enumerate(rangs):
                 tp = round(tps[rang], chiffres)
@@ -1330,21 +1300,13 @@ def live_message(cfg, state):
                 lignes.append("⛔ *Trading non autorisé sur ce compte* : aucun ordre ne peut passer. Vérifie dans Brokersocket que tu as mis le mot de passe principal, pas l'investisseur.")
             if info["bonus"]:
                 lignes.append(f"Bonus du broker : {argent(info['bonus'], info)} (non compté par le bot)")
-            for marche, codes in (("or", ("C3", "T1")), ("nas", ("RP", "R4", "ST"))):
+            for marche in ("or", "nas"):
                 sym, spec = fiche(state, "live", marche)
-                vp, mini = valeur_point(spec, info), float(spec.get("volume_min") or 0.01)
-                lf = cconf(cfg, "live").get("lot_fixe")
-                r = [f"{NOMS_STRAT[k]} {argent(cconf(cfg, 'live')['risques'].get(k, 0) / 100 * info['solde'], info)}" for k in codes]
-                lignes.append(f"• {sym.replace('_', ' ')} : 1 lot gagne ou perd {argent(vp, info)} par {'$' if marche == 'or' else 'point'} de mouvement"
-                              + ("" if lf else "\n   risque par signal : " + " · ".join(r)))
-                code, sl_, nom, unite = ("C3", 26, "l'or", "$") if marche == "or" else ("R4", 200, "le Nasdaq", "points")  # SL habituels
-                if lf and lf < mini - 1e-9:
-                    lignes.append(f"   ⚠️ Pas de trade : le plus petit lot est {mini:g}, au-dessus de ton lot de {lot_txt(lf)}.")
-                elif lf:
-                    lignes.append(f"   {lot_txt(lf)} lot par trade 5/5 : avec un SL de {sl_} {unite}, il perd {argent(vp * lf * sl_, info)}.")
-                elif taille(cfg, state, "live", code, sl_, marche, spec, info)[0] < 1:
-                    lignes.append(f"   ⚠️ Solde trop petit pour {nom} : avec un SL de {sl_} {unite}, le plus petit lot ({mini:g}) perd {argent(vp * mini * sl_, info)}. "
-                                  "Ces trades seront refusés.")
+                vp = valeur_point(spec, info)
+                lignes.append(f"• {sym.replace('_', ' ')} : 1 lot gagne ou perd {argent(vp, info)} par {'$' if marche == 'or' else 'point'} de mouvement")
+                sl_, unite = (33, "$") if marche == "or" else (200, "points")  # SL habituels
+                lots, perte = lots_compte(cfg, "live", sl_, marche, spec, info, 0.0)
+                lignes.append(f"   {lots_txt(lots)} par trade : avec un SL de {sl_} {unite}, il perd {argent(perte, info)}.")
     except DemoError as e:
         return f"⚠️ 💼 *Compte live* : {str(e)[:250]}", {"inline_keyboard": [bouton("⏸ Éteindre", "l|off")]} if on else None
     txt = statut(cfg, state, "live") + "\n\n" + "\n".join(lignes)
@@ -1363,7 +1325,7 @@ def live_action(cfg, state, action):
         d = cconf(cfg, "live")
         return "\n".join(["⚠️ *Argent réel : tu confirmes ?*", "",
                           "Le bot passera tout seul, sur ton vrai compte, les trades 5/5"
-                          + (f" : 1 position de {lot_txt(d['lot_fixe'])} lot, un seul trade ouvert à la fois. Un SL touché coûte souvent 20 à 40 $." if d.get("lot_fixe") else "."),
+                          + (f" : 1 position de {lot_txt(d['lot_fixe'])} lot, un seul trade automatique à la fois. Un SL touché coûte souvent 20 à 90 $." if d.get("lot_fixe") else "."),
                           f"Arrêts : -{d['stop_jour']:g} % sur la journée, -{d['stop_semaine']:g} % sur la semaine, -{d['arret_total']:g} % depuis le plus haut.",
                           "Ces arrêts limitent les pertes, ils ne les empêchent pas : un gap peut faire perdre plus que le SL.",
                           "N'y laisse que de l'argent que tu peux perdre en entier."]), {
@@ -1584,29 +1546,22 @@ def ouvrir(cfg, state, c, sig):
         if abs(bid / sig["prix"] - 1) > 0.01:
             raise DemoError(f"prix {sym} trop différent du signal ({bid:.0f} contre {sig['prix']:.0f})")
         d, main = cconf(cfg, c), bool(sig.get("bouton"))
-        regle = bool(d.get("lot_base")) and marche == "or"
-        multi = code == "NC" or regle and code in d["tp_multi"]
+        multi = code in TP_MULTI
         plan = sig.setdefault("plan", {}).get(c)  # après un ordre incertain : même nombre et même lot, donc même clé et même ordre
-        if regle:
-            lots, perte = lots_regle(cfg, info["solde"], sig["dist"], spec, info, ask - bid, multi)
-        else:
-            n, lot, perte = taille(cfg, state, c, code, sig.get("dist_lot") or sig["dist"], marche, spec, info, ask - bid, int(d["positions"]) if code == "NC" else 1,
-                                   main, (sig.get("rc") or {}).get(c))
-            lots = [lot] * n
+        lots, perte = lots_compte(cfg, c, sig["dist"], marche, spec, info, ask - bid)
         if plan:
             lots = plan if isinstance(plan[0], float) else [plan[1]] * plan[0]  # ancien format : [nombre, lot]
         elif not deja:
-            if not lots:
-                return f"{titre} · {argent(info['solde'], info)} : non pris, aucun risque réglé pour cette stratégie"
-            why = refus_limites(cfg, state, c, info, perte, main)
+            lots, perte, why = tenir_limites(cfg, state, c, info, lots, perte, main)
             if why:
                 return f"{titre} · {argent(info['solde'], info)} : ⛔ non pris, {why}"
         sig["plan"][c] = [float(x) for x in lots]
         sl = round(bid - sig["dist"] if sg == 1 else ask + sig["dist"], ch)
         base, ids, total, prix = (bid if sg == 1 else ask), [], 0.0, 0.0
         for k in range(max(len(lots), 1)):
-            nom = tag + (str(k + 1) if multi else "")
-            tp = base + sg * (k + 1) * sig["dist"] if multi else base + sg * sig["tp"] if sig.get("tp") else None
+            nom = tag + (str(k + 1) if len(lots) > 1 else "")
+            rang = k + 1 if int(d["positions"]) > 1 else int(d["tp_seul"])  # une seule position : TP4
+            tp = base + sg * rang * sig["dist"] if multi else base + sg * sig["tp"] if sig.get("tp") else None
             tp = round(tp, ch) if tp else None
             p = deja.get(nom)
             if p:
@@ -1634,10 +1589,9 @@ def ouvrir(cfg, state, c, sig):
     m["pos"][c][code] = dict(ids=ids, dir=sg, entree=prix, sl=sl, risque=risque, lot=round(total, 4), vp=vp, cent=est_cent(info), sym=sym,
                              t=sig["t"], jour=sig["jour"], sid=sig["sid"], pas=sig["dist"], base=base, multi=multi, conf=bool((sig.get("rc") or {}).get(c)))
     sig.setdefault("entree", prix), sig.setdefault("sl", sl)
-    return (f"{titre} · {argent(info['solde'], info)}\n   ✅ " + (f"{lot_txt(total)} lot en {len(ids)} positions" if regle and len(ids) > 1 else
-            (f"{len(ids)} × " if len(ids) > 1 else "") + f"{lot_txt(total / len(ids))} lot") + f" à {pxr(prix)}"
+    return (f"{titre} · {argent(info['solde'], info)}\n   ✅ " + f"{lots_txt([round(total / len(ids), 4)] * len(ids))}" + f" à {pxr(prix)}"
             f" · SL {pxr(sl)} · perte au SL : {argent(risque * total * vp, info)}"
-            + (f"\n   🎯 TP : {' / '.join(pxr(x['tp']) for x in ids)}" if multi and regle else "\n   ⏰ Pas de TP : sortie sur le signal de la stratégie" if regle else ""))
+            + (f"\n   🎯 TP : {' / '.join(pxr(x['tp']) for x in ids)}" if any(x["tp"] for x in ids) else "\n   ⏰ Pas de TP : sortie sur le signal de la stratégie"))
 
 
 def executer_meca(cfg, state, c, tid):
@@ -1671,7 +1625,7 @@ def executer_meca(cfg, state, c, tid):
     if v.get("tp") and (v["tp"] - prix) * sg <= 0:
         return f"🚫 {titre} · {ref} : le TP est déjà atteint. Rien n'est exécuté."
     s = dict(code=code, dir=sg, dist=float(dist), tp=float((v["tp"] - prix) * sg) if v.get("tp") else None, prix=float(prix), jour=sig["jour"],
-             t=now.isoformat(), sid=sig["sid"], tid=tid, bouton=True, dist_lot=float(max(dist, 0.5 * v["r"])))  # SL devenu très proche : le lot reste raisonnable
+             t=now.isoformat(), sid=sig["sid"], tid=tid, bouton=True)
     try:
         return f"{'🟢 BUY' if sg == 1 else '🔴 SELL'} {ref} · depuis le bouton\n" + ouvrir(cfg, state, c, s)
     except DemoError as e:
@@ -1866,7 +1820,7 @@ def regrouper(cfg, comptes, marche, signaux):
         if not (d.get("regrouper") and marche == "or"):
             continue
         for sg in (1, -1):
-            g = sorted((s for s in signaux if s["dir"] == sg and float(d["risques"].get(s["code"]) or 0) > 0), key=lambda s: s["dist"])
+            g = sorted((s for s in signaux if s["dir"] == sg and s["code"] in d["strategies"]), key=lambda s: s["dist"])
             for s in g if len(g) > 1 else []:
                 out[c, s["sid"]] = (g[0]["code"], [x["code"] for x in g[1:]])
     return out
@@ -1961,7 +1915,7 @@ def moteur_marche(cfg, state, marche, codes, comptes, now):
         lignes_c = []
         s["conf"] = confirmation(state, marche, s["dir"], s["code"])
         s["confirme"] = s["conf"]["n"] >= seuil_conf(cfg)
-        joue = important(cfg, state, s["code"]) or s["confirme"] and any(compte_actif(cfg, state, c) and float(cconf(cfg, c).get("risque_confirme") or 0) > 0
+        joue = important(cfg, state, s["code"]) or s["confirme"] and any(compte_actif(cfg, state, c) and cconf(cfg, c)["confirme"]
                                                                           and not deja_confirme(m, c, marche, s["dir"]) for c in ("ftmo", "live"))
         s["complet"] = joue
         if marche == "nas" and joue:  # accord /5 calculé avant l'ordre : il décide si le trade part tout seul
@@ -1970,23 +1924,25 @@ def moteur_marche(cfg, state, marche, codes, comptes, now):
                     s["votes"], s["ctx"] = contexte_nas(B, now, s["dir"])
             except Exception as e:  # noqa: BLE001
                 print(f"Accord impossible à calculer ({e}) : aucun ordre automatique")
-        accord = sum(map(bool, s.get("votes") or []))
+        accord = 5 if s["code"] == "NC" else sum(map(bool, s.get("votes") or []))  # Confluence 1h n'envoie que des 5/5
         for c in COMPTES:
             d = cconf(cfg, c)
-            propre, rc = float(d["risques"].get(s["code"]) or 0), float(d.get("risque_confirme") or 0) if s["confirme"] else 0.0
+            propre, rc = s["code"] in d["strategies"], s["confirme"] and d["confirme"]
             chef, autres = groupes.get((c, s["sid"]), (None, []))
             if chef and chef != s["code"]:  # même moment, même sens : un seul trade, celui dont le SL est le plus proche
                 if s["complet"]:
                     lignes_c.append((c, f"{COMPTES[c]['titre']} : 🔗 regroupé avec {NOMS_STRAT[chef]}, un seul trade"))
                 continue
-            if c in comptes and max(propre, rc) > 0 and d["auto"]:
+            if c in comptes and (propre or rc) and d["auto"]:
                 if rc and deja_confirme(m, c, marche, s["dir"]):
                     lignes_c.append((c, f"{COMPTES[c]['titre']} : pas de doublon, un trade confirmé est déjà ouvert dans ce sens"))
                     continue
                 if rc:
-                    s.setdefault("rc", {})[c] = max(propre, rc)
+                    s.setdefault("rc", {})[c] = 1
                 elif accord < int(d["meca_votes"]):
-                    lignes_c.append((c, f"{COMPTES[c]['titre']} : 👇 à toi de décider ({f'accord {accord}/5' if s.get('votes') else 'accord non calculé'})"))
+                    lignes_c.append((c, f"{COMPTES[c]['titre']} : 👇 à toi de décider ({f'accord {accord}/5' if s.get('votes') else f"confirmation {s['conf']['note']}/5"})"))
+                    if autres:
+                        lignes_c.append((c, f"   🔗 Même signal : {', '.join(NOMS_STRAT[k] for k in autres)}"))
                     continue
                 try:
                     lignes_c.append((c, ouvrir(cfg, state, c, s)))
@@ -2026,7 +1982,7 @@ def reessayer(cfg, state, now):
 
 def important(cfg, state, code):
     """Vrai si la stratégie est jouée sur FTMO ou sur le live : message complet, avec sonnerie."""
-    return any(compte_actif(cfg, state, c) and float(cconf(cfg, c)["risques"].get(code) or 0) > 0 for c in ("ftmo", "live"))
+    return any(compte_actif(cfg, state, c) and code in cconf(cfg, c)["strategies"] for c in ("ftmo", "live"))
 
 
 def annoncer(cfg, state, marche, B, src, faits, sorties, now):
@@ -2043,6 +1999,7 @@ def annoncer(cfg, state, marche, B, src, faits, sorties, now):
         if not lignes:
             continue
         if not s.get("complet"):
+            s.setdefault("entree", s["prix"]), s.setdefault("sl", s["prix"] - s["dir"] * s["dist"])  # rien d'ouvert : niveaux du signal, pour décider
             if cconf(cfg, "demo").get("messages", True):  # démo seulement : message court, sans sonnerie
                 send(f"{'🟢 *BUY' if s['dir'] == 1 else '🔴 *SELL'} {TITRE_MARCHE[marche]}* · {NOMS_STRAT[s['code']]}\n"
                      + (f"Entrée : {pxr(s['entree'])} · ✋ SL : {pxr(s['sl'])}\n" if s.get("entree") else "") + conf_txt(s["conf"], marche, True) + "\n" + "\n".join(x for _, x in lignes),
@@ -2178,7 +2135,7 @@ def adopter(cfg, state):
                 if not sl:
                     continue
                 vp = valeur_point(bs_call("GET", f"/symbols/{urllib.parse.quote(ps[0]['symbol'])}") or {}, info)
-                m["pos"][c][code] = dict(ids=[dict(id=p["id"], tp=p["takeProfit"] or None) for p in ps], dir=sg, entree=e, sl=sl, risque=abs(e - sl), pas=abs(e - sl), base=e, multi=ps[0]["comment"][-1].isdigit(),
+                m["pos"][c][code] = dict(ids=[dict(id=p["id"], tp=p["takeProfit"] or None) for p in ps], dir=sg, entree=e, sl=sl, risque=abs(e - sl), pas=abs(e - sl), base=e, multi=code in TP_MULTI and ps[0]["comment"][-1].isdigit(),
                                          lot=round(sum(p["volume"] for p in ps), 4), vp=vp, cent=est_cent(info), sym=ps[0]["symbol"], jour=str(q.date()), sid=f"{code}|{quand}|{q}",
                                          t=(q - pd.Timedelta(hours=7)).tz_localize(NY, ambiguous=True, nonexistent="shift_forward").tz_convert("UTC").isoformat())
                 send(f"🔎 {COMPTES[c]['titre']} : je reprends le suivi d'un trade {NOMS_STRAT[code]} déjà ouvert.")
@@ -2386,17 +2343,13 @@ def strategies_status(cfg, state):
         if not compte_on(cfg, c):
             continue
         d = cconf(cfg, c)
-        u = "$" if d["unite"] == "usd" else "%"
-        out += ["", f"{inf['titre']} · " + (f"{lot_txt(d['lot_fixe'])} lot fixe, 1 seul trade à la fois, seulement les 5/5" if d.get("lot_fixe") else "risque par signal")]
-        if d.get("lot_base"):
-            out.append(f"• Stratégies or : {lot_txt(float(d['lot_base']))} lot au total à {argent(d['depart'])}, ±0,01 par {argent(d['lot_palier'])}, quel que soit le SL "
-                       f"· arrêt à -{d['stop_jour']:g} % par jour, -{d['stop_semaine']:g} % par semaine")
+        n = f"{d['positions']} position{'s' if int(d['positions']) > 1 else ''} de "
+        out += ["", f"{inf['titre']} · {n}" + (f"{lot_txt(d['lot_fixe'])} lot" if d.get("lot_fixe") else f"0,01 lot par {argent(d['lot_palier'])} de solde") + ", quelle que soit la note"]
         for marche, nom in (("or", "Or"), ("nas", "Nasdaq")):
-            l = [NOMS_STRAT[k] + ("" if d.get("lot_fixe") or d.get("lot_base") and MARCHE.get(k, "or") == "or" else f" {float(v):g} {u}") for k, v in d["risques"].items() if MARCHE.get(k, "or") == marche and float(v) > 0]
+            l = [NOMS_STRAT[k] for k in d["strategies"] if MARCHE.get(k, "or") == marche]
             if l:
                 out.append(f"• {nom} : " + " · ".join(l))
-        if float(d.get("risque_confirme") or 0) > 0:
-            out.append(f"• 🤝 Trade confirmé par {seuil_conf(cfg)} autres stratégies ou plus : {float(d['risque_confirme']):g} {u}, un seul par marché et par sens")
+        out.append("• 🤖 5/5 (accord ou confirmation) : automatique · 👇 le reste : ton bouton")
         for k, p in m["pos"][c].items():
             out.append(f"   ▶️ {NOMS_STRAT[k]} : {'BUY' if p['dir'] == 1 else 'SELL'} {lot_txt(p['lot'])} lot à {pxr(p['entree'])}, SL {pxr(p['sl'])}")
         par = {}
@@ -4375,7 +4328,7 @@ def _trade_from_json(t):
     return t
 
 
-BOT_VERSION = "4.6.0-boutons-5sur5"
+BOT_VERSION = "4.6.0-lots-boutons-5sur5"
 
 
 def load_cadre(cfg):
@@ -4406,11 +4359,12 @@ def alerte(state, cle, texte):
 CLAVIER = {"keyboard": [[{"text": "💼 Compte live"}, {"text": "🏆 FTMO"}], [{"text": "⚡ Démo"}, {"text": "🧩 Stratégies"}, {"text": "📊 Bilan"}]],
            "resize_keyboard": True, "is_persistent": True}
 NOUVEAU = "\n".join([
-    "🆕 *Bot mis à jour (v4.6.0) : boutons et 5/5*",
-    "👇 Boutons FTMO, Live et Démo : quand tu appuies, le trade est pris. Si le SL est loin, il part avec le plus petit lot.",
-    "🤖 5/5 (accord ou confirmation) : pris tout seul sur FTMO et sur le live, même près d'une annonce. Le reste attend ton bouton.",
-    "⛔ Refus restants : trade terminé, prix déjà au SL, marché fermé, limites de perte FTMO, ou perte possible plus grande que ton solde live.",
-    "⚡ Démo, or : 0,01 lot par 2 000 $ de solde, au total par trade, jamais réduit."])
+    "🆕 *Bot mis à jour (v4.6.0) : lots, boutons et 5/5*",
+    "🏆 FTMO : 3 positions de 0,01 lot. 💼 Live : 1 position de 0,01 lot. ⚡ Démo : 4 positions, chacune de 0,01 lot par 2 000 $ de solde.",
+    "🤖 5/5 (accord ou confirmation) : pris tout seul sur les 3 comptes. Tout le reste attend ton bouton, démo comprise.",
+    "👇 Bouton : le trade part avec ces lots, quels que soient la note, le SL ou une pause du jour.",
+    "🎯 Un TP par position (1R, 2R…), le SL monte à chaque TP. Live : un seul TP, à 4R. Sans TP : EMA 20/50, Moyenne 200 et Nasdaq (sauf Confluence 1h).",
+    "⛔ Refus restants : trade terminé ou déjà pris, prix au SL, marché fermé, limites de perte FTMO, ou perte possible plus grande que ton solde live."])
 
 
 def run_once(cfg, state):
