@@ -667,6 +667,7 @@ COMPTE_COMMUN = {
     "age_max_minutes": 240,             # bouton refusé si le trade a plus de 4 h
     "lots_max": {"or": 10.0, "nas": 100.0},
     "lot_fixe": 0, "lot_palier": 2000,  # lot de chaque position : fixe, ou 0,01 par tranche de solde
+    "nas_par_or": 12,                   # Nasdaq : 0,12 lot équivaut à 0,01 lot d'or (même gain ou perte sur un jour moyen, ATR 20 jours du 28/12/2026)
 }
 FRAIS = {"or": 0.40, "nas": 1.5}        # spread compté dans le calcul du risque (au minimum)
 DEMO = {"cfg": None, "state": None}     # contexte du passage en cours (rempli par contexte)
@@ -959,6 +960,8 @@ def lots_compte(cfg, c, dist, marche, spec, info, spread):
     `positions` × `lot_fixe`, ou `positions` × 0,01 lot par tranche de `lot_palier` $ de solde. Jamais sous le minimum du broker."""
     d, pas = cconf(cfg, c), float(spec.get("volume_step") or 0.01)
     lot = float(d["lot_fixe"]) if d.get("lot_fixe") else 0.01 * np.floor(info["solde"] / float(d["lot_palier"]) + 1e-9)
+    if marche == "nas":  # calibré pour 1 $ par point et par lot ; corrigé si le contrat du broker est différent
+        lot *= float(d["nas_par_or"]) / valeur_point(spec, info)
     lot = min(lot, float(d["lots_max"][marche]), float(spec.get("volume_max") or 1e9))
     lot = max(round(np.floor(lot / pas + 1e-6) * pas, 4), float(spec.get("volume_min") or pas))
     n = int(d["positions"])
@@ -2344,7 +2347,7 @@ def strategies_status(cfg, state):
             continue
         d = cconf(cfg, c)
         n = f"{d['positions']} position{'s' if int(d['positions']) > 1 else ''} de "
-        out += ["", f"{inf['titre']} · {n}" + (f"{lot_txt(d['lot_fixe'])} lot" if d.get("lot_fixe") else f"0,01 lot par {argent(d['lot_palier'])} de solde") + ", quelle que soit la note"]
+        out += ["", f"{inf['titre']} · {n}" + (f"{lot_txt(d['lot_fixe'])} lot" if d.get("lot_fixe") else f"0,01 lot par {argent(d['lot_palier'])} de solde") + f", quelle que soit la note (Nasdaq : × {d['nas_par_or']:g})"]
         for marche, nom in (("or", "Or"), ("nas", "Nasdaq")):
             l = [NOMS_STRAT[k] for k in d["strategies"] if MARCHE.get(k, "or") == marche]
             if l:
@@ -4328,7 +4331,7 @@ def _trade_from_json(t):
     return t
 
 
-BOT_VERSION = "4.6.0-lots-boutons-5sur5"
+BOT_VERSION = "4.6.1-lots-nasdaq"
 
 
 def load_cadre(cfg):
@@ -4359,12 +4362,10 @@ def alerte(state, cle, texte):
 CLAVIER = {"keyboard": [[{"text": "💼 Compte live"}, {"text": "🏆 FTMO"}], [{"text": "⚡ Démo"}, {"text": "🧩 Stratégies"}, {"text": "📊 Bilan"}]],
            "resize_keyboard": True, "is_persistent": True}
 NOUVEAU = "\n".join([
-    "🆕 *Bot mis à jour (v4.6.0) : lots, boutons et 5/5*",
-    "🏆 FTMO : 3 positions de 0,01 lot. 💼 Live : 1 position de 0,01 lot. ⚡ Démo : 4 positions, chacune de 0,01 lot par 2 000 $ de solde.",
-    "🤖 5/5 (accord ou confirmation) : pris tout seul sur les 3 comptes. Tout le reste attend ton bouton, démo comprise.",
-    "👇 Bouton : le trade part avec ces lots, quels que soient la note, le SL ou une pause du jour.",
-    "🎯 Un TP par position (1R, 2R…), le SL monte à chaque TP. Live : un seul TP, à 4R. Sans TP : EMA 20/50, Moyenne 200 et Nasdaq (sauf Confluence 1h).",
-    "⛔ Refus restants : trade terminé ou déjà pris, prix au SL, marché fermé, limites de perte FTMO, ou perte possible plus grande que ton solde live."])
+    "🆕 *Bot mis à jour (v4.6.1) : lots du Nasdaq*",
+    "📏 0,12 lot sur le Nasdaq équivaut à 0,01 lot sur l'or.",
+    "💼 Live : 1 × 0,12 · 🏆 FTMO : 3 × 0,12 · ⚡ Démo : 4 positions, chacune de 0,12 lot par 2 000 $ de solde.",
+    "Les lots de l'or, les 5/5 automatiques et les boutons ne changent pas."])
 
 
 def run_once(cfg, state):
