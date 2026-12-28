@@ -8,11 +8,11 @@ Le bot tourne sur GitHub Actions toutes les 5 minutes. Il lit les prix, calcule 
 |---|---|---|---|
 | 🏆 FTMO | atteindre 11 000 $ avec le moins de risque possible | 75 $ (or 5/5, Achat sur repli), 25 $ (NR7 4h), 10 $ (Supertrend 15m), 25 $ (trade confirmé) | jour 200 $ (tout fermé à 280 $), semaine 300 $ (tout fermé), total 900 $, objectif 11 000 $ |
 | 💼 Live (argent réel) | trades 5/5 seulement | 1 position de 0,01 lot fixe, un seul trade à la fois | jour : pas de nouveau trade après -15 %, semaine 50 %, 40 % sous le plus haut : tout est fermé et le live s'éteint |
-| ⚡ Démo | compte joker : toutes les stratégies | or mécanique : 0,50 lot au total ±0,01 par 2 000 $ (max 2,5 %) ; or 5/5 et Nasdaq : 0,5 à 5 % du solde | plus de nouveau trade à -5 % (jour) ou -10 % (semaine), rien n'est fermé |
+| ⚡ Démo | compte joker : toutes les stratégies | or : 0,01 lot au total par 2 000 $ de solde, quel que soit le SL ; Nasdaq : 0,5 à 5 % du solde | plus de nouveau trade à -5 % (jour) ou -10 % (semaine), rien n'est fermé |
 
-- **Lot** : risque ÷ perte du plus petit lot jusqu'au SL, recalculé à chaque trade avec la fiche du symbole chez ton broker . Si même le plus petit lot risque trop, le trade est refusé.
+- **Lot** : risque ÷ perte du plus petit lot jusqu'au SL, recalculé à chaque trade avec la fiche du symbole chez ton broker . Si même le plus petit lot risque plus que prévu, le trade part quand même avec le plus petit lot.
 - **Or 5/5** : 1 à 4 positions (TP1 à TP4), autant que le risque le permet.
-- **Démo, stratégies or mécaniques** : signaux au même passage et dans le même sens = un seul trade, SL le plus proche (`regrouper`). Lot total `lot_base` ±0,01 par `lot_palier` $, réduit si la perte dépasse `risque_max` % ou si le risque or du même sens, 5/5 compris, dépasse `risque_sens` %. TP1 à TP4 pour les stratégies de `tp_multi`, le SL monte à chaque TP. Croisement EMA 20/50 et Moyenne 200 n'ont pas de TP : au test 5 ans, ils deviennent perdants avec.
+- **Démo, stratégies or mécaniques** : signaux au même passage et dans le même sens = un seul trade, SL le plus proche (`regrouper`). Lot total `lot_base` ±0,01 par `lot_palier` $, jamais réduit, même si le SL est loin. L'or 5/5 suit la même règle de lot. TP1 à TP4 pour les stratégies de `tp_multi`, le SL monte à chaque TP. Croisement EMA 20/50 et Moyenne 200 n'ont pas de TP : au test 5 ans, ils deviennent perdants avec.
 - **Live : 1 position de 0,01 lot** (`lot_fixe`), un seul trade du bot ouvert à la fois (`un_seul_trade`). Sur l'or 5/5, elle vise TP4 (`tp_seul`: 4) et son SL monte à chaque TP touché.
 - **Live** : aucun ordre tant que tu n'as pas appuyé sur « 💼 Compte live », puis « Activer », puis « Oui ». Il s'éteint tout seul si le compte relié change ou si le gain affiché par le broker ne correspond pas au calcul du lot.
 - Un compte refuse tout ordre s'il n'est pas du bon type (démo, FTMO, réel).
@@ -25,7 +25,7 @@ Le bot tourne sur GitHub Actions toutes les 5 minutes. Il lit les prix, calcule 
 - **Mécaniques** (`strategies.py`, mêmes règles que le backtest) :
   - or : Range Balke, Dual Thrust, Haut/bas de la veille, Croisement EMA 20/50, Moyenne 200, Repli sur EMA 20, Supertrend 4h, NR7 journalier, Range New York + sens du jour, Zone de bruit ;
   - Nasdaq : Confluence 1h, Achat sur repli, Ouverture New York 5, 15, 30 et 60 min, Range New York, Supertrend 15m, Ichimoku 15m, CCI ±300, Moyenne 200, Dual Thrust, Zone de bruit, NR7 4h, Inside bar 4h, Compression Bollinger/Keltner.
-- **Confirmation /5** : nombre d'autres stratégies du même marché qui ont déjà un trade (théorique) ouvert dans le même sens. Les 4 ouvertures de New York comptent pour une seule. Si 5 autres ou plus sont d'accord (`confirmation.seuil`), le trade part tout seul sur les comptes qui ont `risque_confirme` (FTMO : 25 $), **un seul par marché et par sens**. L'or 5/5 garde ses deux trades séparés (Confluence et Tendance) : au test, les réunir ralentit beaucoup FTMO.
+- **Confirmation /5** : nombre d'autres stratégies du même marché qui ont déjà un trade (théorique) ouvert dans le même sens. Les 4 ouvertures de New York comptent pour une seule. Si 5 autres ou plus sont d'accord (`confirmation.seuil`), le trade part tout seul sur les comptes qui ont `risque_confirme` (FTMO : 25 $ ou le plus petit lot ; live : 0,01 lot), **un seul par marché et par sens**. L'or 5/5 garde ses deux trades séparés (Confluence et Tendance) : au test, les réunir ralentit beaucoup FTMO.
 - Pas d'entrée avant 8h (Paris).
 
 ## Réglages (`config.json`, bloc `comptes`)
@@ -48,8 +48,8 @@ Le bot tourne sur GitHub Actions toutes les 5 minutes. Il lit les prix, calcule 
 ## Boutons sous chaque trade
 
 - **❌ No trade / 1️⃣ 1 position / 3️⃣ 3 positions** : ta réponse, pour compter tes R (/r).
-- **⚡ Démo trade / 🏆 FTMO trade / 💼 Live trade** : exécution immédiate sur ce compte, avec le SL de la stratégie et le lot recalculé. Les limites de perte restent actives. Refus si le prix est déjà parti de 0,5R, trop près du SL, ou si le signal a plus de 4 h.
-- Pour une stratégie que le compte ne joue pas d'habitude, le risque est `risque_bouton` (10 $ sur FTMO), ou le plus petit lot s'il ne dépasse pas `risque_bouton_max` (50 $ sur FTMO).
+- **⚡ Démo trade / 🏆 FTMO trade / 💼 Live trade** : exécution immédiate sur ce compte, avec le SL de la stratégie et le lot recalculé.  Le bouton passe outre les pauses (stop du jour, un seul trade à la fois). Refus seulement si le trade est terminé, si le prix est déjà au SL, si le marché est fermé, si une limite de perte FTMO serait dépassée ou si la perte dépasse le solde live.
+- Pour une stratégie que le compte ne joue pas d'habitude, le risque est `risque_bouton` (10 $ sur FTMO), ou le plus petit lot si le SL est trop loin.
 
 ## Secrets GitHub (Settings → Secrets and variables → Actions)
 

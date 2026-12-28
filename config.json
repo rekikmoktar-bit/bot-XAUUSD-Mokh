@@ -91,8 +91,6 @@
       "cible": 1000000,
       "lot_base": 0.5,
       "lot_palier": 2000,
-      "risque_max": 2.5,
-      "risque_sens": 5,
       "regrouper": true,
       "tp_multi": ["BK", "DO", "HB", "N7", "GN", "ZO", "RE", "S4"],
       "stop_jour": 5,
@@ -100,7 +98,6 @@
       "meca_votes": 0,
       "unite": "pct",
       "risque_bouton": 1,
-      "risque_bouton_max": 5,
       "auto_niveaux": [
         "PRENDRE"
       ],
@@ -141,7 +138,6 @@
       "meca_votes": 5,
       "unite": "usd",
       "risque_bouton": 10,
-      "risque_bouton_max": 50,
       "risques": {
         "C3": 75,
         "T1": 75,
@@ -165,7 +161,6 @@
       "meca_votes": 5,
       "unite": "pct",
       "risque_bouton": 0.6,
-      "risque_bouton_max": 3,
       "risques": {
         "C3": 3,
         "T1": 3,
@@ -181,7 +176,8 @@
       "positions": 1,
       "tp_seul": 4,
       "lot_fixe": 0.01,
-      "un_seul_trade": true
+      "un_seul_trade": true,
+      "risque_confirme": 1
     }
   },
   "confirmation": {
