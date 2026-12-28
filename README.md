@@ -12,6 +12,7 @@ Le bot tourne sur GitHub Actions toutes les 5 minutes. Il lit les prix, calcule 
 
 - **Automatique : seulement les 5/5**, sur les 3 comptes : « Accord 5/5 » (vote des 5 stratégies de fond) ou « Confirmation 5/5 » (5 autres stratégies ou plus dans le même sens). Tout le reste attend ton bouton.
 - **Lots** (`positions`, `lot_fixe` ou `lot_palier`) : jamais réduits quand le SL est loin. Si le broker impose un minimum plus grand, c'est ce minimum.
+- **Nasdaq** : lots de l'or × `nas_par_or` (12 par défaut), soit 0,12 lot pour 0,01 lot d'or : même gain ou perte sur un jour moyen (ATR 20 jours, 28/12/2026).
 - **TP** : un par position (1R, 2R, 3R, 4R), le SL monte à chaque TP touché. Live : une seule position, TP à 4R (`tp_seul`). Sans TP, sortie sur le signal : Croisement EMA 20/50, Moyenne 200 et les stratégies Nasdaq, sauf Confluence 1h.
 - **Limites FTMO** : si 3 positions peuvent dépasser la limite du jour (300 $) ou totale (900 $), le bot en prend 2 ou 1, et refuse seulement si une seule dépasse encore.
 - **Or, signaux arrivés ensemble dans le même sens** (`regrouper`, démo) : un seul trade, avec le SL le plus proche. Trades confirmés : un seul par marché et par sens.
