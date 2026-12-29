@@ -5,7 +5,7 @@
   "15m|ob": "2026-12-25T21:45:00+00:00",
   "15m|ict": "2026-12-25T21:45:00+00:00",
   "1h|tendance": "2026-12-29T19:00:00+00:00",
-  "30m": "2026-12-29T19:30:00+00:00"
+  "30m": "2026-12-29T20:00:00+00:00"
  },
  "journal": [
   {
@@ -2542,10 +2542,6 @@
  "tg_offset": 541853622,
  "calage": [
   [
-   1798572686,
-   18.57
-  ],
-  [
    1798572962,
    19.39
   ],
@@ -2588,6 +2584,10 @@
   [
    1798575961,
    20.38
+  ],
+  [
+   1798576287,
+   19.93
   ]
  ],
  "calage_trades": {
@@ -2677,10 +2677,6 @@
  },
  "calage_hl": [
   [
-   1798572686,
-   -2.41
-  ],
-  [
    1798572962,
    -1.62
   ],
@@ -2723,13 +2719,17 @@
   [
    1798575961,
    -2.01
+  ],
+  [
+   1798576287,
+   -3.67
   ]
  ],
  "suivis": {
   "30m|2026-12-29T10:00:00+00:00": {
    "tf": "30m",
    "dec": "EVITER",
-   "checked": "2026-12-29T20:20:00+00:00",
+   "checked": "2026-12-29T20:25:00+00:00",
    "trade": {
     "dir": -1,
     "entry": 3600.7999999999997,
@@ -2768,7 +2768,7 @@
   "1h|tendance|2026-12-29T10:00:00+00:00": {
    "tf": "1h",
    "dec": "EVITER",
-   "checked": "2026-12-29T20:20:00+00:00",
+   "checked": "2026-12-29T20:25:00+00:00",
    "trade": {
     "dir": -1,
     "entry": 3593.77,
@@ -2808,7 +2808,7 @@
   "30m|2026-12-29T16:30:00+00:00": {
    "tf": "30m",
    "dec": "PRENDRE",
-   "checked": "2026-12-29T20:20:00+00:00",
+   "checked": "2026-12-29T20:25:00+00:00",
    "trade": {
     "dir": -1,
     "entry": 3553.68,
@@ -2847,7 +2847,7 @@
   "1h|tendance|2026-12-29T16:00:00+00:00": {
    "tf": "1h",
    "dec": "PRENDRE",
-   "checked": "2026-12-29T20:20:00+00:00",
+   "checked": "2026-12-29T20:25:00+00:00",
    "trade": {
     "dir": -1,
     "entry": 3553.68,
@@ -2888,21 +2888,21 @@
  "cadre_ko": 0,
  "plan": {
   "biais": "vente",
-  "resume": "Biais vendeur : les tendances D1 et H4 et le momentum 60 jours sont baissiers, mais H1 est devenu neutre. Cette nuit, l'or a rebondi de 3 590 \u00e0 3 614 et l'ADX 1h est retomb\u00e9 de 45 \u00e0 27, donc la pression vendeuse s'est calm\u00e9e. Le prix est dans la zone 3 600\u20133 617, sous le haut de l'Asie (3 618.88), et aucune annonce US n'est pr\u00e9vue : seule la r\u00e9action \u00e0 ces niveaux fera bouger l'or.",
-  "achat": "Contre-tendance, donc prudent : seulement apr\u00e8s une cl\u00f4ture H1 au-dessus de 3 619 (haut de l'Asie, zone de stops), avec un premier objectif \u00e0 3 645.07 (haut de la veille).",
-  "vente": "Apr\u00e8s un rejet de 3 617\u20133 619 (m\u00e8che au-dessus puis cl\u00f4ture H1 sous 3 600), ou apr\u00e8s une cl\u00f4ture H1 sous 3 582.78 (bas de la veille, stops en dessous), avec un objectif \u00e0 3 567.8.",
+  "resume": "Les 4 tendances (D1, momentum 60 jours, H4, H1) sont baissi\u00e8res, et le prix est \u00e0 3 541.75, juste au-dessus du bas de s\u00e9ance 3 538.35. Le mouvement du jour est d\u00e9j\u00e0 d'environ 1 ATR, donc mieux vaut vendre sur rebond ou sur cassure confirm\u00e9e que courir apr\u00e8s la baisse.",
+  "achat": "Pas d'achat tant que le prix reste sous 3 595.15. Un achat de rebond court n'est envisageable qu'apr\u00e8s un faux break sous 3 538.35 suivi d'une cl\u00f4ture H1 au-dessus de 3 560, avec un premier objectif vers 3 584. Le biais ne devient haussier qu'avec une cl\u00f4ture H1 au-dessus de 3 623.15.",
+  "vente": "Option 1 : rebond vers 3 584-3 595 puis rejet (m\u00e8che haute et cl\u00f4ture H1 sous 3 584.35), avec objectif 3 538 puis 3 503.7. Option 2 : cl\u00f4ture H1 sous 3 538.35, puis vente sur retest de ce niveau, avec objectif 3 503.7. Invalidation au-dessus de 3 623.15.",
   "niveaux": [
-   "3 582.07 : creux de la s\u00e9ance, stops probables juste en dessous",
-   "3 567.77 : creux H1 r\u00e9cent et bas D1 du 25/12, objectif de la cassure",
-   "3 600 : chiffre rond, zone de stops et de rejet possible",
-   "3 616\u20133 617 : cl\u00f4ture H4 et ouverture H1 r\u00e9centes, limite de la pression vendeuse",
-   "3 644.37 : haut de la s\u00e9ance, invalide le sc\u00e9nario de vente \u00e0 court terme"
+   "3 538.35 : bas de s\u00e9ance, ordres stop probables juste dessous",
+   "3 503.7 : bas D1 d\u00e9j\u00e0 touch\u00e9 il y a quelques s\u00e9ances, prochain objectif",
+   "3 584.35 : creux H1 r\u00e9cent, devient r\u00e9sistance",
+   "3 595.15 : cl\u00f4ture de la s\u00e9ance pr\u00e9c\u00e9dente, zone de rejet possible",
+   "3 623.15 : haut de s\u00e9ance, sa cassure invalide le sc\u00e9nario de vente"
   ],
-  "eviter": "\u00c9viter les heures creuses, le milieu de la zone 3 600\u20133 617 sans confirmation, et ne pas vendre en poursuite juste apr\u00e8s une cassure rapide de 3 582.",
-  "lecons": "\u00c9chantillon trop petit sur 24 h (7 trades) : les gagnants viennent des strat\u00e9gies plus lentes (Confluence Pro 30m, Tendance H1), alors que Confluence Pro 5m reste n\u00e9gative sur 30 jours (-6.36R).",
-  "fait": "2026-12-28",
-  "votes": "Tendance D1 baissi\u00e8re \u00b7 momentum 60 jours n\u00e9gatif \u00b7 H4 baissi\u00e8re \u00b7 H1 neutre",
-  "quand": "29/12 08:01"
+  "eviter": "\u00c9vitez de vendre en plein milieu de 3 550-3 580, loin des niveaux, et de courir apr\u00e8s le prix si le bas de 3 538 est d\u00e9j\u00e0 cass\u00e9 nettement (d\u00e9j\u00e0 plus d'1 ATR parcouru). \u00c9vitez aussi les minutes du FOMC \u00e0 20:00 (Paris) : pas d'entr\u00e9e 15 minutes avant, attendez la cl\u00f4ture H1 qui suit. Ne tradez pas la session asiatique calme sans niveau clair.",
+  "lecons": "Sur 24 h, seul le trade \u00ab Tendance H1 \u00bb a gagn\u00e9 (+0.33R) alors que les 3 trades \u00ab Confluence Pro 30m \u00bb ont perdu (-3R), mais l'\u00e9chantillon (4 trades) est trop petit pour conclure ; sur 30 jours, \u00ab Tendance H1 \u00bb reste positive (+2.67R envoy\u00e9) alors que \u00ab Confluence Pro 5m \u00bb (-6.36R) et \u00ab Carnet d'ordre 5m \u00bb (-4.33R) sont n\u00e9gatives.",
+  "fait": "2026-12-29",
+  "votes": "Tendance D1 baissi\u00e8re \u00b7 momentum 60 jours n\u00e9gatif \u00b7 H4 baissi\u00e8re \u00b7 H1 baissi\u00e8re",
+  "quand": "29/12 21:31"
  },
  "plan_essais": 0,
  "matin": "2026-12-29",
@@ -3454,22 +3454,22 @@
  },
  "moteur": {
   "vu": {
-   "RP": "2026-12-29 22:25:00",
-   "O5": "2026-12-29 22:25:00",
-   "R4": "2026-12-29 22:25:00",
-   "IB": "2026-12-29 22:25:00",
-   "BK": "2026-12-29 22:25:00",
-   "DO": "2026-12-29 22:25:00",
-   "GN": "2026-12-29 22:25:00",
-   "ST": "2026-12-29 22:15:00",
-   "IC": "2026-12-29 22:15:00",
-   "CC": "2026-12-29 22:15:00",
-   "CB": "2026-12-29 22:15:00",
-   "MM": "2026-12-29 22:15:00",
-   "DN": "2026-12-29 22:15:00",
-   "RN": "2026-12-29 22:00:00",
-   "HB": "2026-12-29 22:00:00",
-   "N7": "2026-12-29 22:00:00",
+   "RP": "2026-12-29 22:30:00",
+   "O5": "2026-12-29 22:30:00",
+   "R4": "2026-12-29 22:30:00",
+   "IB": "2026-12-29 22:30:00",
+   "BK": "2026-12-29 22:30:00",
+   "DO": "2026-12-29 22:30:00",
+   "GN": "2026-12-29 22:30:00",
+   "ST": "2026-12-29 22:30:00",
+   "IC": "2026-12-29 22:30:00",
+   "CC": "2026-12-29 22:30:00",
+   "CB": "2026-12-29 22:30:00",
+   "MM": "2026-12-29 22:30:00",
+   "DN": "2026-12-29 22:30:00",
+   "RN": "2026-12-29 22:30:00",
+   "HB": "2026-12-29 22:30:00",
+   "N7": "2026-12-29 22:30:00",
    "NC": "2026-12-29 22:00:00",
    "OQ": "2026-12-29 22:00:00",
    "OD": "2026-12-29 22:00:00",
@@ -3490,7 +3490,7 @@
     "tp": null,
     "jour": "2026-12-28",
     "ts": "2026-12-28 09:00:00",
-    "vu": "2026-12-29 22:24:00",
+    "vu": "2026-12-29 22:30:00",
     "n": 0,
     "tid": "h1|EM|2026-12-28T07:00:00+00:00"
    },
@@ -3502,7 +3502,7 @@
     "tp": 3489.3741591470402,
     "jour": "2026-12-29",
     "ts": "2026-12-29 16:00:00",
-    "vu": "2026-12-29 22:24:00",
+    "vu": "2026-12-29 22:30:00",
     "n": 0,
     "tid": "h4|RE|2026-12-29T14:00:00+00:00"
    },
@@ -3514,7 +3514,7 @@
     "tp": null,
     "jour": "2026-12-29",
     "ts": "2026-12-29 16:35:00",
-    "vu": "2026-12-29 22:24:00",
+    "vu": "2026-12-29 22:30:00",
     "n": 0,
     "tid": "m5|GN|2026-12-29T14:35:00+00:00"
    },
@@ -3526,7 +3526,7 @@
     "tp": null,
     "jour": "2026-12-29",
     "ts": "2026-12-29 17:00:00",
-    "vu": "2026-12-29 22:24:00",
+    "vu": "2026-12-29 22:30:00",
     "n": 0,
     "tid": "m30|HB|2026-12-29T15:00:00+00:00"
    },
@@ -3538,7 +3538,7 @@
     "tp": null,
     "jour": "2026-12-29",
     "ts": "2026-12-29 18:00:00",
-    "vu": "2026-12-29 22:24:00",
+    "vu": "2026-12-29 22:30:00",
     "n": 0,
     "tid": "h1|ZO|2026-12-29T16:00:00+00:00"
    },
@@ -3550,7 +3550,7 @@
     "tp": null,
     "jour": "2026-12-29",
     "ts": "2026-12-29 18:30:00",
-    "vu": "2026-12-29 22:24:00",
+    "vu": "2026-12-29 22:30:00",
     "n": 0,
     "tid": "m5|DO|2026-12-29T16:30:00+00:00"
    },
@@ -3562,7 +3562,7 @@
     "tp": null,
     "jour": "2026-12-29",
     "ts": "2026-12-29 19:10:00",
-    "vu": "2026-12-29 22:24:00",
+    "vu": "2026-12-29 22:30:00",
     "n": 0,
     "tid": "m5|O5|2026-12-29T17:10:00+00:00"
    },
@@ -3574,7 +3574,7 @@
     "tp": null,
     "jour": "2026-12-29",
     "ts": "2026-12-29 19:15:00",
-    "vu": "2026-12-29 22:24:00",
+    "vu": "2026-12-29 22:30:00",
     "n": 0,
     "tid": "m15|IC|2026-12-29T17:15:00+00:00"
    },
@@ -3586,7 +3586,7 @@
     "tp": null,
     "jour": "2026-12-29",
     "ts": "2026-12-29 19:30:00",
-    "vu": "2026-12-29 22:24:00",
+    "vu": "2026-12-29 22:30:00",
     "n": 0,
     "tid": "m30|RN|2026-12-29T17:30:00+00:00"
    },
@@ -3598,7 +3598,7 @@
     "tp": null,
     "jour": "2026-12-29",
     "ts": "2026-12-29 19:30:00",
-    "vu": "2026-12-29 22:24:00",
+    "vu": "2026-12-29 22:30:00",
     "n": 0,
     "tid": "m15|CB|2026-12-29T17:30:00+00:00"
    },
@@ -3610,7 +3610,7 @@
     "tp": null,
     "jour": "2026-12-29",
     "ts": "2026-12-29 20:00:00",
-    "vu": "2026-12-29 22:24:00",
+    "vu": "2026-12-29 22:30:00",
     "n": 0,
     "tid": "h1|OQ|2026-12-29T18:00:00+00:00"
    },
@@ -3622,7 +3622,7 @@
     "tp": null,
     "jour": "2026-12-29",
     "ts": "2026-12-29 20:00:00",
-    "vu": "2026-12-29 22:24:00",
+    "vu": "2026-12-29 22:30:00",
     "n": 0,
     "tid": "h1|OD|2026-12-29T18:00:00+00:00"
    },
@@ -3634,7 +3634,7 @@
     "tp": null,
     "jour": "2026-12-29",
     "ts": "2026-12-29 20:00:00",
-    "vu": "2026-12-29 22:24:00",
+    "vu": "2026-12-29 22:30:00",
     "n": 0,
     "tid": "h1|OH|2026-12-29T18:00:00+00:00"
    },
@@ -3646,7 +3646,7 @@
     "tp": null,
     "jour": "2026-12-29",
     "ts": "2026-12-29 20:30:00",
-    "vu": "2026-12-29 22:24:00",
+    "vu": "2026-12-29 22:30:00",
     "n": 0,
     "tid": "m15|ST|2026-12-29T18:30:00+00:00"
    }
