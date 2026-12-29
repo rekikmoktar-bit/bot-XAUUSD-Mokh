@@ -234,8 +234,25 @@ def _barre4h(code, d, h4, t, k):
     return tab
 
 
+# SL maximal, en part de l'ATR journalier (14 jours). Au test 2021-2026, à lot fixe : mieux pour Dual Thrust, presque pareil pour
+# la Zone de bruit Nasdaq. Pour toutes les autres stratégies, un SL plus proche fait gagner moins : elles gardent le leur.
+SL_MAX_ATR = {"DO": 0.5, "DN": 0.5, "ZN": 0.5}
+
+
 def table(code, B):
     """Table de décision de la stratégie `code` sur toutes les bougies fournies."""
+    tab = _table(code, B)
+    if code in SL_MAX_ATR:
+        d, D = B[CATALOGUE[code]["tf"]], B["D1"]
+        prix, sl = d["Close"].to_numpy(), tab["sl"].to_numpy()
+        dist = np.where(sl > 0, (prix - sl) * tab["sig"].to_numpy(), -sl)
+        maxi = SL_MAX_ATR[code] * _hier(D, rma(vrai_range(D), 14), tab.index)
+        with np.errstate(invalid="ignore"):
+            tab["sl"] = np.where((tab["sig"] != 0) & (dist > maxi), -maxi, sl)
+    return tab
+
+
+def _table(code, B):
     q = CATALOGUE[code]
     d, D, m5 = B[q["tf"]], B["D1"], B["M5"]
     t = d.index + pd.Timedelta(minutes=DUREE[q["tf"]])

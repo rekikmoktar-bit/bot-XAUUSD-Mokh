@@ -1435,10 +1435,10 @@ ESSAIS_MIN = 10        # durée des nouveaux essais d'un ordre dont l'issue est 
 # Test 21/12/2021 - 21/12/2026, frais compris, entrée 2 min après la bougie : (trades, % gagnants, résultat moyen en R)
 STATS_STRAT = {
     "N7": (188, 51, 0.05), "GN": (1466, 39, 0.05), "ZO": (841, 41, 0.01), "OQ": (1446, 49, 0.03), "OD": (1231, 52, 0.03), "CB": (2001, 30, 0.03),
-    "C3": (498, 55, 0.2), "T1": (384, 56, 0.18), "BK": (1419, 50, 0.04), "DO": (399, 55, 0.03), "HB": (926, 51, 0.03),
+    "C3": (498, 55, 0.2), "T1": (384, 56, 0.18), "BK": (1419, 50, 0.04), "DO": (393, 52, 0.10), "HB": (926, 51, 0.03),
     "EM": (397, 23, 0.12), "M2": (327, 15, 0.16), "RE": (172, 47, 0.32), "S4": (131, 42, 0.14), "NC": (316, 51, 0.04),
     "RP": (198, 64, 0.11), "O5": (1941, 36, 0.05), "OH": (1052, 54, 0.03), "RN": (1861, 34, 0.05), "ST": (2576, 34, 0.05),
-    "IC": (3038, 31, 0.06), "CC": (692, 37, 0.06), "MM": (1281, 20, 0.05), "DN": (327, 56, 0.01), "ZN": (972, 43, 0.01),
+    "IC": (3038, 31, 0.06), "CC": (692, 37, 0.06), "MM": (1281, 20, 0.05), "DN": (327, 55, 0.07), "ZN": (978, 41, 0.03),
     "R4": (656, 27, 0.2), "IB": (285, 45, 0.08)}
 SORTIES = {
     "RP": "à 8h, après une clôture journalière dans la moitié haute de la bougie", "ST": "quand le Supertrend se retourne (le SL suit la ligne)",
@@ -4544,7 +4544,8 @@ NOUVEAU = "\n".join([
     "🧠 Claude ajoute ou enlève 1 point au maximum (news, obstacle proche).",
     "🎯 Tous les trades ont un TP. Ceux qui sortent sur leur signal ont un TP lointain : 10R sur le Nasdaq, 15R sur l'or.",
     "🛡️ Le bot vérifie le SL et le TP chez le broker, et les remet s'il en manque un.",
-    "Les entrées, les SL, les lots, les 5/5 automatiques et les boutons ne changent pas."])
+    "✋ SL plus proche pour Dual Thrust (or et Nasdaq) et Zone de bruit Nasdaq : la moitié de l'ATR du jour au maximum.",
+    "Les entrées, les autres SL, les lots, les 5/5 automatiques et les boutons ne changent pas."])
 
 
 def run_once(cfg, state):
@@ -4646,6 +4647,10 @@ def run_once(cfg, state):
                 fn(cadre, cfg, state)
             except Exception as e:  # noqa: BLE001
                 print(f"{fn.__name__} : erreur ({e})")
+    try:  # les trades Confluence et Tendance viennent d'être ouverts : même contrôle tout de suite
+        proteger(cfg, state)
+    except Exception as e:  # noqa: BLE001
+        print(f"Contrôle SL/TP : erreur ({e})")
     check_commands(cfg, state)
     maybe_weekly_report(state, cfg)
     save_state(state)
