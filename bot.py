@@ -1425,7 +1425,7 @@ def statut(cfg, state, c):
 # ───────────────────────────── moteur des stratégies mécaniques (or et Nasdaq) ─────────────────────────────
 # Les règles sont dans strategies.py : le backtest et le bot utilisent exactement les mêmes. Ici : lecture des bougies chez le broker,
 # ordres, suivi et messages. Heure serveur MT5 = New York + 7 h. Aucune entrée avant 8h (Paris).
-# Les accords /5 et la note de Claude sont affichés pour information : au test, ils ne trient pas mieux ces stratégies.
+# L'accord /5 et la note sont affichés pour information : au test, l'accord ne trie pas ces stratégies ; la note vient de la confirmation.
 NOMS_STRAT = {"C3": "Confluence 30m", "T1": "Tendance 1h", "NC": "Confluence 1h", **{k: v["nom"] for k, v in strategies.CATALOGUE.items()}}
 MARCHE = {"NC": "nas", **{k: v["marche"] for k, v in strategies.CATALOGUE.items()}}
 TF_STRAT = {"NC": "H1", **{k: v["tf"] for k, v in strategies.CATALOGUE.items()}}
@@ -1435,10 +1435,10 @@ ESSAIS_MIN = 10        # durée des nouveaux essais d'un ordre dont l'issue est 
 # Test 21/12/2021 - 21/12/2026, frais compris, entrée 2 min après la bougie : (trades, % gagnants, résultat moyen en R)
 STATS_STRAT = {
     "N7": (188, 51, 0.05), "GN": (1466, 39, 0.05), "ZO": (841, 41, 0.01), "OQ": (1446, 49, 0.03), "OD": (1231, 52, 0.03), "CB": (2001, 30, 0.03),
-    "C3": (498, 55, 0.2), "T1": (384, 56, 0.18), "BK": (1419, 50, 0.04), "DO": (399, 55, 0.03), "HB": (926, 51, 0.03),
+    "C3": (498, 55, 0.2), "T1": (384, 56, 0.18), "BK": (1419, 50, 0.04), "DO": (393, 52, 0.10), "HB": (926, 51, 0.03),
     "EM": (397, 23, 0.12), "M2": (327, 15, 0.16), "RE": (172, 47, 0.32), "S4": (131, 42, 0.14), "NC": (316, 51, 0.04),
     "RP": (198, 64, 0.11), "O5": (1941, 36, 0.05), "OH": (1052, 54, 0.03), "RN": (1861, 34, 0.05), "ST": (2576, 34, 0.05),
-    "IC": (3038, 31, 0.06), "CC": (692, 37, 0.06), "MM": (1281, 20, 0.05), "DN": (327, 56, 0.01), "ZN": (972, 43, 0.01),
+    "IC": (3038, 31, 0.06), "CC": (692, 37, 0.06), "MM": (1281, 20, 0.05), "DN": (327, 55, 0.07), "ZN": (978, 41, 0.03),
     "R4": (656, 27, 0.2), "IB": (285, 45, 0.08)}
 SORTIES = {
     "RP": "à 8h, après une clôture journalière dans la moitié haute de la bougie", "ST": "quand le Supertrend se retourne (le SL suit la ligne)",
@@ -1590,11 +1590,19 @@ def ouvrir(cfg, state, c, sig):
             prix = px_ or (ask if sg == 1 else bid)
     risque = abs(prix - sl) or sig["dist"]
     m["pos"][c][code] = dict(ids=ids, dir=sg, entree=prix, sl=sl, risque=risque, lot=round(total, 4), vp=vp, cent=est_cent(info), sym=sym,
-                             t=sig["t"], jour=sig["jour"], sid=sig["sid"], pas=sig["dist"], base=base, multi=multi, conf=bool((sig.get("rc") or {}).get(c)))
+                             t=sig["t"], jour=sig["jour"], sid=sig["sid"], pas=sig["dist"], base=base, multi=multi, note=(sig.get("fiche") or {}).get("note"), conf=bool((sig.get("rc") or {}).get(c)))
     sig.setdefault("entree", prix), sig.setdefault("sl", sl)
     return (f"{titre} · {argent(info['solde'], info)}\n   ✅ " + f"{lots_txt([round(total / len(ids), 4)] * len(ids))}" + f" à {pxr(prix)}"
             f" · SL {pxr(sl)} · perte au SL : {argent(risque * total * vp, info)}"
             + (f"\n   🎯 TP : {' / '.join(pxr(x['tp']) for x in ids)}" if any(x["tp"] for x in ids) else "\n   ⏰ Pas de TP : sortie sur le signal de la stratégie"))
+
+
+def tp_loin(cfg, code, dist):
+    """TP lointain (en distance) des stratégies qui sortent sur leur signal : aucun ordre sans TP. Au test, un TP proche (1R à 4R)
+    supprime l'essentiel de leur gain ; à 10R (Nasdaq) et 15R (or), le résultat reste le même. None pour celles qui ont déjà des TP."""
+    if code in TP_MULTI:
+        return None
+    return dist * float((cfg.get("tp_loin_r") or {}).get(MARCHE[code], {"nas": 10, "or": 15}[MARCHE[code]]))
 
 
 def executer_meca(cfg, state, c, tid):
@@ -1627,13 +1635,74 @@ def executer_meca(cfg, state, c, tid):
         return f"🚫 {titre} · {ref} : le prix ({px(prix)}) est déjà au SL. Rien n'est exécuté."
     if v.get("tp") and (v["tp"] - prix) * sg <= 0:
         return f"🚫 {titre} · {ref} : le TP est déjà atteint. Rien n'est exécuté."
-    s = dict(code=code, dir=sg, dist=float(dist), tp=float((v["tp"] - prix) * sg) if v.get("tp") else None, prix=float(prix), jour=sig["jour"],
-             t=now.isoformat(), sid=sig["sid"], tid=tid, bouton=True)
+    s = dict(code=code, dir=sg, dist=float(dist), tp=float((v["tp"] - prix) * sg) if v.get("tp") else tp_loin(cfg, code, float(dist)), prix=float(prix), jour=sig["jour"],
+             t=now.isoformat(), sid=sig["sid"], tid=tid, bouton=True, fiche=v.get("fiche"))
     try:
         return f"{'🟢 BUY' if sg == 1 else '🔴 SELL'} {ref} · depuis le bouton\n" + ouvrir(cfg, state, c, s)
     except DemoError as e:
         m["attente"].append([c, now.isoformat(), json.loads(json.dumps(s))])
         return f"{titre} · {ref} : ⚠️ {str(e)[:150]} · je réessaie au prochain passage"
+
+
+def protections_prevues(cfg, state, c):
+    """{position : (SL, TP ou None, nom)} de tout ce que le bot a ouvert sur ce compte."""
+    out = {}
+    for code, p in moteur_state(state)["pos"][c].items():
+        r = abs(p["entree"] - p.get("sl0", p["sl"]))
+        loin = tp_loin(cfg, code, r)
+        for x in p["ids"]:
+            out[x["id"]] = (p["sl"], x["tp"] or (round(p["entree"] + p["dir"] * loin, 2) if loin else None), NOMS_STRAT[code])
+            x["tp"] = out[x["id"]][1]
+    for tid, tr in cstate(state, c)["trades"].items():
+        st = (state.get("suivis") or {}).get(tid)
+        for p in tr["positions"]:
+            sl = p.get("sl_apres_tp3") or tr.get("sl") if tr.get("fini") else st["trade"]["stop"] if st else tr.get("sl")
+            if sl:
+                out[p["id"]] = (round(sl, tr.get("digits", 2)), p["tp"], ref_trade(tid))
+    return out
+
+
+def proteger(cfg, state):
+    """Contrôle chez le broker : chaque position du bot doit avoir son SL et son TP. S'il en manque un, il est remis ; si le prix a déjà
+    dépassé le SL manquant, la position est fermée. Un SL ou un TP présent n'est jamais modifié, tes trades à la main non plus."""
+    for c in COMPTES:
+        if not compte_on(cfg, c):
+            continue
+        titre = COMPTES[c]["titre"]
+        try:
+            prevu = protections_prevues(cfg, state, c)
+            if not prevu:
+                continue
+            with compte_env(c):
+                manque = [p for p in _positions() if p["id"] in prevu and (not float(p["stopLoss"] or 0) or prevu[p["id"]][1] and not float(p["takeProfit"] or 0))]
+                if not manque:
+                    continue
+                lire_compte(c)  # refuse d'agir si ce n'est pas le bon compte
+                faits = {}
+                for p in manque:
+                    sl, tp, nom = prevu[p["id"]]
+                    sg = 1 if "BUY" in p["type"] else -1
+                    bid, ask = cotation(p["symbol"])
+                    ici, sl_la, tp_la = bid if sg == 1 else ask, float(p["stopLoss"] or 0), float(p["takeProfit"] or 0)
+                    try:
+                        if not sl_la and (ici - sl) * sg <= 0:
+                            fermer(p["id"], p["volume"])
+                            faits.setdefault(f"{nom} : SL absent et prix déjà au-delà ({pxr(sl)}), position fermée", []).append(p["id"])
+                            continue
+                        if not tp_la and tp and (tp - ici) * sg <= 0:
+                            tp = None  # déjà dépassé : le suivi normal s'en occupe
+                        if sl_la and not tp:
+                            continue
+                        deplacer_sl(p["id"], sl_la or sl, tp_la or tp)
+                        mis = ([f"SL {pxr(sl)}"] if not sl_la else []) + ([f"TP {pxr(tp)}"] if not tp_la and tp else [])
+                        faits.setdefault(f"{nom} : {' et '.join(mis)} manquant{'s' if len(mis) > 1 else ''}, remis", []).append(p["id"])
+                    except DemoError as e:
+                        alerte(state, f"protection {p['id']}", f"🚨 {titre} · {nom} : {'SL' if not sl_la else 'TP'} manquant et je n'arrive pas à le remettre ({str(e)[:100]}). "
+                                                              f"Mets-le dans MT5 : SL {pxr(sl)}" + (f", TP {pxr(tp)}" if tp else "") + ".")
+            if faits:
+                send(f"🛡️ {titre}\n" + "\n".join(f"• {k}" + (f" ({len(v)} positions)" if len(v) > 1 else "") for k, v in faits.items()))
+        except DemoError as e:
+            print(f"{c} : contrôle SL/TP impossible ({e})")
 
 
 def resultat_reel(ids, depuis):
@@ -1764,6 +1833,7 @@ def mon_resultat(state, code, fini, now):
     if not fini or not fini[2].get("tid"):
         return
     r1, r3, v = fini
+    noter_resultat(state, v.get("fiche"), r1 - FRAIS[MARCHE[code]] / v["r"], now)
     state["journal_meca"] = (state.get("journal_meca", []) + [dict(t=now.isoformat(), week=week_id(now), tid=v["tid"], method=code, r1=round(r1, 4), r3=round(r3, 4))])[-1500:]
     n = state.get("pris", {}).get(v["tid"])
     if n in (1, 3):
@@ -1903,6 +1973,7 @@ def moteur_marche(cfg, state, marche, codes, comptes, now):
         tp = None if not r["tp"] == r["tp"] else abs(float(r["tp"]) - prix) if r["tp"] > 0 else -float(r["tp"])
         if dist <= strategies.RISQUE_MIN[marche] or (tp is not None and r["tp"] > 0 and (float(r["tp"]) - prix) * sg <= 0):
             continue
+        tp = tp or tp_loin(cfg, code, dist)
         m["jour"][code][cote] += 1
         m["cle"][f"{code}{cote}"] = cle
         m["virt"][code] = dict(dir=sg, e=prix, sl=sl, r=dist, tp=prix + sg * tp if tp else None, jour=jour, ts=str(quand), vu=str(srv.floor("1min")), n=0)
@@ -1917,6 +1988,8 @@ def moteur_marche(cfg, state, marche, codes, comptes, now):
     for s in signaux:
         lignes_c = []
         s["conf"] = confirmation(state, marche, s["dir"], s["code"])
+        s["fiche"] = mesurer(state, marche, 0, s["conf"])
+        m["virt"][s["code"]]["fiche"] = s["fiche"]
         s["confirme"] = s["conf"]["n"] >= seuil_conf(cfg)
         joue = important(cfg, state, s["code"]) or s["confirme"] and any(compte_actif(cfg, state, c) and cconf(cfg, c)["confirme"]
                                                                           and not deja_confirme(m, c, marche, s["dir"]) for c in ("ftmo", "live"))
@@ -2005,7 +2078,7 @@ def annoncer(cfg, state, marche, B, src, faits, sorties, now):
             s.setdefault("entree", s["prix"]), s.setdefault("sl", s["prix"] - s["dir"] * s["dist"])  # rien d'ouvert : niveaux du signal, pour décider
             if cconf(cfg, "demo").get("messages", True):  # démo seulement : message court, sans sonnerie
                 send(f"{'🟢 *BUY' if s['dir'] == 1 else '🔴 *SELL'} {TITRE_MARCHE[marche]}* · {NOMS_STRAT[s['code']]}\n"
-                     + (f"Entrée : {pxr(s['entree'])} · ✋ SL : {pxr(s['sl'])}\n" if s.get("entree") else "") + conf_txt(s["conf"], marche, True) + "\n" + "\n".join(x for _, x in lignes),
+                     + (f"Entrée : {pxr(s['entree'])} · ✋ SL : {pxr(s['sl'])}\n" if s.get("entree") else "") + f"📐 Note *{s['fiche']['note']}/10* · " + conf_txt(s["conf"], marche, True) + "\n" + "\n".join(x for _, x in lignes),
                      buttons=pris_keyboard(s["tid"]), silencieux=True)
             continue
         votes, ctx, verdict, err = s.get("votes"), s.pop("ctx", ""), None, None
@@ -2018,10 +2091,14 @@ def annoncer(cfg, state, marche, B, src, faits, sorties, now):
                 err = str(e)
                 print(f"Note impossible ({e})")
         if verdict:
+            s["fiche"] = verdict["fiche"]
+            v = moteur_state(state)["virt"].get(s["code"])
+            if v and v.get("tid") == s["tid"]:
+                v["fiche"] = s["fiche"]
             for c in COMPTES:
                 p = moteur_state(state)["pos"][c].get(s["code"])
                 if p and p["sid"] == s["sid"]:
-                    p["note"] = verdict["note"]
+                    p["note"] = s["fiche"]["note"]
         send(message_signal(s, marche, lignes, votes, verdict, err), buttons=pris_keyboard(s["tid"]))
     if petits and cconf(cfg, "demo").get("messages", True):
         send("⚡ *Démo*\n" + "\n".join(petits), silencieux=True)
@@ -2036,6 +2113,10 @@ def message_signal(s, marche, lignes, votes, verdict, err):
     out = [f"{'🟢 *BUY' if s['dir'] == 1 else '🔴 *SELL'} {TITRE_MARCHE[marche]}*", f"_{NOMS_STRAT[s['code']]}_", ""]
     if s.get("entree"):
         out += [f"Entrée : {pxr(s['entree'])}", f"✋ SL : {pxr(s['sl'])} (-1R)"]
+        if s["code"] in TP_MULTI:
+            out.append("🎯 TP : " + " / ".join(pxr(s["entree"] + s["dir"] * k * s["dist"]) for k in (1, 2, 3, 4)))
+        elif s.get("tp"):
+            out.append(f"🎯 TP : {pxr(s['entree'] + s['dir'] * s['tp'])} ({rtxt(s['tp'] / s['dist'])})")
     if s["code"] in SORTIES:
         out.append(f"⏰ Sortie {SORTIES[s['code']]}")
     out.append(f"📊 Test 5 ans : {stats_txt(s['code'])}")
@@ -2043,10 +2124,11 @@ def message_signal(s, marche, lignes, votes, verdict, err):
         out.append(conf_txt(s["conf"], marche))
     if votes:
         out.append(f"🗳️ Accord *{sum(votes)}/5* · " + " · ".join(("✅" if v else "❌") + lab for v, lab in zip(votes, VOTE_LABELS)))
+    out.append(note_txt(s["fiche"]))
     if verdict:
-        out += [f"🧠 Claude : *{verdict['note']}/10* · {verdict.get('resume', '')}"] + ([f"⚠️ {verdict['vigilance']}"] if verdict.get("vigilance") else [])
+        out += [f"🧠 Claude ({s['fiche']['a']:+d}) : {verdict.get('resume', '')}"] + ([f"⚠️ {verdict['vigilance']}"] if verdict.get("vigilance") else [])
     elif err:
-        out.append(f"🧠 Note de Claude indisponible ({str(err)[:80]})")
+        out.append(f"🧠 Avis de Claude indisponible ({str(err)[:80]})")
     return "\n".join(out + ["", "💼 *Comptes*"] + [x for _, x in lignes])
 
 
@@ -2071,7 +2153,7 @@ def contexte_nas(B, now, sg):
     return votes_of(row, sg), txt
 
 
-NAS_PROMPT = """Tu es un trader professionnel spécialisé dans le Nasdaq 100 (US100) et un gestionnaire de risque exigeant. On te présente un trade issu d'une stratégie mécanique testée sur 5 ans. Tu l'analyses et tu lui donnes une note sur 10. Ta note est une information pour le trader : elle n'autorise ni ne bloque l'ordre. Elle sera comparée au résultat réel, donc sois juste, pas optimiste.
+NAS_PROMPT = """Tu es un trader professionnel spécialisé dans le Nasdaq 100 (US100) et un gestionnaire de risque exigeant. On te présente un trade issu d'une stratégie mécanique testée sur 5 ans. Tu dis s'il est meilleur, égal ou moins bon que ce que sa note de base annonce. C'est une information pour le trader : elle n'autorise ni ne bloque l'ordre. Elle sera comparée au résultat réel, donc sois juste, pas optimiste.
 
 À savoir sur le Nasdaq :
 - Il a tendance à rebondir après une clôture journalière très basse (étude IBS de Pagonidis, confirmée après 2013) : l'achat sur repli profite de cet effet et va souvent contre la tendance courte. Ne le pénalise pas pour cette seule raison ; demande-toi plutôt si le repli est ordinaire ou si c'est le début d'un krach.
@@ -2079,39 +2161,41 @@ NAS_PROMPT = """Tu es un trader professionnel spécialisé dans le Nasdaq 100 (U
 - Les annonces américaines (inflation, emploi, Fed) à 14h30 et 20h de Paris, et l'ouverture de New York à 15h30, provoquent des retournements violents.
 - Les votes de tendance ne prédisent pas bien ces stratégies : utilise la ligne « CAS SEMBLABLES », pas ton intuition.
 
-MÉTHODE OBLIGATOIRE, dans le champ « analyse », dans l'ordre, avant de noter :
-1. Base : lis « CAS SEMBLABLES ». Pars de 6 si le résultat moyen est positif, de 5 sinon.
-2. Tendance : D1, momentum, H4, H1, et ce que cela change pour CETTE stratégie.
-3. Place : à combien de R est le premier obstacle réel (hier, 20 jours, chiffre rond de 500 points) ?
-4. SL : logique et assez loin par rapport à l'ATR ?
-5. Moment : heure, annonces, part du range déjà faite.
-6. L'avocat du diable : la meilleure raison de ne PAS prendre ce trade. Si elle est solide, baisse la note.
-Une note de 9 ou 10 est rare. Utilise seulement les données fournies ; si une donnée manque, dis-le.
+LA NOTE : une base sur 10, mesurée sur 5 ans, t'est donnée avec le trade. Tu ne la recalcules pas. Tu donnes seulement un AVIS : "-1", "0" ou "+1", pour ce que le test ne voit pas : actualité, annonces, obstacle proche, état inhabituel du marché.
+Déjà testés, ils n'améliorent PAS la note : accord des 5 stratégies de fond, confirmation, stratégie utilisée. Ne donne jamais un + ou un - pour ces raisons.
+Fais ces étapes dans le champ « analyse », dans l'ordre, puis seulement donne l'avis :
+1. Actualité : annonces proches, dans quel sens ?
+2. Place : le premier obstacle MAJEUR (hier, 20 jours, chiffre rond de 500 points) est-il tout près de l'entrée ?
+3. SL : logique et assez loin par rapport à l'ATR ?
+4. Marché : quelque chose d'anormal (gap, krach, range du jour déjà très étendu) ?
+5. L'avocat du diable : la meilleure raison de ne PAS prendre ce trade.
+"+1" : un élément précis rend ce trade nettement meilleur que ceux de sa base. "-1" : un défaut précis le rend nettement moins bon. "0" : rien de net, c'est le cas le plus fréquent. Utilise seulement les données fournies ; si une donnée manque, dis-le.
 
 Réponds uniquement avec cet objet JSON, sans autre texte :
-{"analyse": "les 6 étapes, une phrase courte chacune (120 mots max au total)", "note": entier de 1 à 10, "resume": "une phrase courte (20 mots max)", "vigilance": "le principal point à surveiller, en quelques mots"}"""
+{"analyse": "les 5 étapes, une phrase courte chacune (120 mots max au total)", "avis": "-1", "0" ou "+1", "resume": "une phrase courte (20 mots max)", "vigilance": "le principal point à surveiller, en quelques mots"}"""
 
 
 def note_nas(cfg, state, s, votes, ctx):
-    """Analyse et note de Claude (/10), pour information. Retourne (verdict, erreur)."""
-    by, code = {}, s["code"]
-    for t in moteur_state(state)["trades"]:
-        if t.get("note"):
-            by.setdefault(t["note"], []).append(t["r"])
+    """Avis de Claude (-1, 0, +1) ajouté à la note mesurée, pour information. Retourne (verdict, erreur)."""
+    code = s["code"]
     txt = (f"Trade : {'ACHAT' if s['dir'] == 1 else 'VENTE'} US100\nStratégie : {NOMS_STRAT[code]} — {REGLE_STRAT.get(code, 'stratégie mécanique')}\n"
            f"Entrée {s['entree']:.0f} · SL {s['sl']:.0f} (1R = {abs(s['entree'] - s['sl']):.0f} points) · sortie {SORTIES.get(code, 'selon la stratégie')}\n"
            f"Votes de fond : {sum(votes)}/5 ({', '.join(f'{lab} : ' + ('oui' if v else 'non') for lab, v in zip(VOTE_LABELS, votes))})\n\n"
            f"CAS SEMBLABLES (5 ans) : {stats_txt(code)}\n"
-           + ("TES NOTES PASSÉES : " + " · ".join(f"{k}/10 : {len(v)} trades, {np.mean(v):+.2f}R" for k, v in sorted(by.items())) + "\n" if sum(map(len, by.values())) >= 10 else "")
+           f"Base de la note : {s['fiche']['note']}/10 (confirmation nette {s['fiche']['nette']:+d})\n" + bilan_notes(state) + "\n"
            + f"\nContexte :\n{ctx}")
-    verdict, err = call_claude(cfg, NAS_PROMPT, [{"type": "text", "text": txt}], 1500, need="note")
+    verdict, err = call_claude(cfg, NAS_PROMPT, [{"type": "text", "text": txt}], 1500, need="avis")
     if verdict is None:
         return None, err
-    note = int(round(float(verdict["note"])))
-    if not 1 <= note <= 10:
-        return None, f"note invalide ({verdict['note']})"
-    verdict["note"] = note
-    print(f"{NOMS_STRAT[code]}, note de Claude : {note}/10 · {verdict.get('analyse', 'analyse absente')}")
+    try:
+        avis = int(float(str(verdict["avis"]).replace("+", "")))
+    except ValueError:
+        avis = 9
+    if avis not in (-1, 0, 1):
+        return None, f"avis invalide ({verdict['avis']})"
+    verdict["fiche"] = noter(state, s["fiche"], avis)
+    verdict["note"] = verdict["fiche"]["note"]
+    print(f"{NOMS_STRAT[code]}, avis de Claude : {avis:+d}, note {verdict['note']}/10 · {verdict.get('analyse', 'analyse absente')}")
     return verdict, None
 
 
@@ -2361,12 +2445,8 @@ def strategies_status(cfg, state):
                 par.setdefault(t["code"], []).append(t["r"])
         if par:
             out.append("   Terminés : " + " · ".join(f"{NOMS_STRAT[k]} {len(v)} ({sum(x > 0 for x in v)} ✅, {rtxt(sum(v))})" for k, v in sorted(par.items(), key=lambda z: -sum(z[1]))))
-    by = {}
-    for t in m["trades"]:
-        if t.get("note"):
-            by.setdefault(t["note"], []).append(t["r"])
-    if by:
-        out += ["", "🧠 Par note de Claude : " + " · ".join(f"{k}/10 : {len(v)} trades, {np.mean(v):+.2f}R" for k, v in sorted(by.items()))]
+    if nb := notes_bilan(state):
+        out += ["", nb]
     return "\n".join(out)
 
 
@@ -2473,17 +2553,17 @@ def position_size(t, cfg):
                 min_lot=cfg.get("min_lot", 0.01), min_loss=cfg.get("min_lot", 0.01) * oz_per_lot * t["risk"])
 
 
-TIER_LABEL = {"PRENDRE": "✅ *À PRENDRE*", "PRESQUE": "🟡 *PRESQUE VALIDE*", "RISQUE_IA": "🟠 *RISQUÉ*",
+TIER_LABEL = {"PRENDRE": "✅ *À PRENDRE*", "PRESQUE": "🟡 *PRESQUE VALIDE*", "RISQUE_IA": "🟠 *MOYEN, À TOI DE VOIR*",
               "EVITER": "🚫 *NON VALIDÉ*", "TAILLE": "⚠️ *TROP GROS POUR TON COMPTE*"}
 
 
 def tier_of(note, cfg):
-    """Note de Claude (qualité du trade /10) → niveau : 9-10 à prendre, 8 presque valide, 7 risqué, sinon non validé."""
-    if note >= cfg.get("ai_take_min", 9):
+    """Note /10 → niveau : 8 à 10 à prendre, 6 et 7 moyen, sinon non validé."""
+    if note >= cfg.get("ai_take_min", 8):
         return "PRENDRE"
     if note >= cfg.get("ai_almost_min", 8):
         return "PRESQUE"
-    return "RISQUE_IA" if note >= cfg.get("ai_risky_min", 7) else "EVITER"
+    return "RISQUE_IA" if note >= cfg.get("ai_risky_min", 6) else "EVITER"
 
 
 def stars_of(t, verdict=None):
@@ -3429,6 +3509,105 @@ STATS_HEURES = {'8-9h': (1705, 50, -0.08), '10-12h': (1463, 52, -0.03), '13-14h'
 STATS_HEURES_55 = {'8-9h': (198, 52, -0.05), '10-12h': (182, 55, 0.15), '13-14h': (191, 50, 0.05), '15-17h': (429, 58, 0.17), '18-20h': (229, 62, 0.19), '21-23h': (106, 57, 0.01)}
 
 
+# ───────────────────────────── note mesurée ─────────────────────────────
+# Note = base mesurée sur 2021-2026 (frais compris) + avis de Claude (-1, 0 ou +1).
+#   - Confluence 30m et Tendance 1h (or) : accord /5 et confirmation nette (autres stratégies d'accord moins stratégies contre).
+#   - stratégies mécaniques (or et Nasdaq) : confirmation nette seule, l'accord /5 n'y trie pas les trades.
+# RSI, ADX, heure, distance du SL… et « suivre les 30 derniers trades » ont été testés : ils n'améliorent pas la note.
+# La note n'autorise ni ne bloque aucun ordre : les 5/5 partent tout seuls, le reste attend le bouton.
+MESURE_BASE = {  # groupe : {base : (% gagnants, résultat moyen en R)} au test
+    "or55": {2: (51, -0.05), 3: (46, -0.10), 4: (53, 0.04), 5: (48, -0.03), 6: (57, 0.13), 7: (53, 0.08), 8: (58, 0.22), 9: (61, 0.25)},
+    "or": {3: (38, -0.01), 5: (41, 0.06), 6: (44, 0.12), 8: (48, 0.12)},
+    "nas": {3: (31, 0.0), 5: (34, 0.05), 6: (39, 0.06), 8: (52, 0.18)}}
+APPREND_MIN = 30      # trades réels avant de toucher à une base, ou de juger l'avis de Claude
+APPREND_POIDS = 100   # poids du test face aux trades réels : la note apprend lentement
+APPREND_ECART = 0.15  # écart (R) avec le test, après pondération, pour bouger la base d'un point
+
+
+def base_note(groupe, accord, nette):
+    """Base /10 mesurée. `accord` : votes des 5 stratégies de fond ; `nette` : stratégies d'accord moins stratégies contre."""
+    if groupe != "or55":
+        return 8 if nette >= 5 else 6 if nette >= 3 else 5 if nette >= 1 else 3
+    if accord == 5:
+        return 9 if nette >= 5 else 8 if nette >= 3 else 7 if nette == 2 else 5
+    if accord == 4:
+        return 6 if nette >= 5 else 5 if nette >= 3 else 4
+    return 4 if nette >= 5 else 3 if nette >= 0 else 2
+
+
+def correction(state, groupe, base):
+    """-1, 0 ou +1 : la base bouge seulement si assez de trades réels s'écartent nettement du test."""
+    r = [x[4] for x in state.get("notes_hist", []) if x[1] == groupe and x[2] == base]
+    if len(r) < APPREND_MIN:
+        return 0
+    m0 = MESURE_BASE[groupe][base][1]
+    e = (APPREND_POIDS * m0 + sum(r)) / (APPREND_POIDS + len(r)) - m0
+    return 1 if e >= APPREND_ECART else -1 if e <= -APPREND_ECART else 0
+
+
+def valeur_avis(state):
+    """(nombre d'avis + ou -, gain moyen en R d'un avis suivi). Positif : les + font mieux que prévu, les - moins bien."""
+    v = [x[3] * (x[4] - MESURE_BASE[x[1]][x[2]][1]) for x in state.get("notes_hist", []) if x[3]]
+    return len(v), float(np.mean(v)) if v else 0.0
+
+
+def poids_avis(state):
+    """L'avis de Claude compte tant qu'il n'est pas prouvé inutile."""
+    n, gain = valeur_avis(state)
+    return 0 if n >= APPREND_MIN and gain <= 0 else 1
+
+
+def mesurer(state, groupe, accord, conf):
+    """Fiche de la note avant l'avis de Claude."""
+    nette = conf["n"] - len(conf["contre"])
+    b = base_note(groupe, accord, nette)
+    c = correction(state, groupe, b)
+    return dict(g=groupe, b=b, c=c, a=0, nette=nette, accord=accord, note=max(1, min(10, b + c)))
+
+
+def noter(state, fiche, avis):
+    """Ajoute l'avis de Claude à la fiche."""
+    fiche = dict(fiche, a=avis)
+    fiche["note"] = max(1, min(10, fiche["b"] + fiche["c"] + avis * poids_avis(state)))
+    return fiche
+
+
+def mesurer_or(state, t):
+    """Fiche d'un trade Confluence / Tendance ; None pour les autres (news trade), que le test ne mesure pas."""
+    k = {"confluence": "C3", "tendance": "T1"}.get(method_of(t))
+    return mesurer(state, "or55", sum(map(bool, t.get("votes") or [])), confirmation(state, "or", t["dir"], k)) if k else None
+
+
+def note_txt(f):
+    """Ligne qui explique la note."""
+    pc, r = MESURE_BASE[f["g"]][f["b"]]
+    d = ([f"accord {f['accord']}/5"] if f["g"] == "or55" else []) + [f"confirmation nette {f['nette']:+d}"]
+    return (f"📐 Note *{f['note']}/10* : base {f['b']} ({', '.join(d)})" + (f" · trades réels {f['c']:+d}" if f["c"] else "")
+            + (f" · Claude {f['a']:+d}" if f["a"] else "") + f"\n   Au test, base {f['b']} : {pc} % gagnants, {rtxt(r)} en moyenne")
+
+
+def noter_resultat(state, fiche, r, now):
+    """Trade fini : sa note et son résultat (frais déduits) sont gardés pour l'apprentissage."""
+    if fiche:
+        state["notes_hist"] = (state.get("notes_hist", []) + [[str(now)[:10], fiche["g"], fiche["b"], fiche["a"], round(float(r), 3)]])[-5000:]
+
+
+def notes_bilan(state):
+    """Les notes ont-elles raison ? (bilan de la semaine et /strategies)"""
+    h, out = state.get("notes_hist", []), []
+    for nom, ok in (("8 à 10", lambda n: n >= 8), ("6 et 7", lambda n: 6 <= n <= 7), ("5 et moins", lambda n: n <= 5)):
+        r = [x[4] for x in h if ok(x[2])]
+        if r:
+            out.append(f"• Base {nom} : {len(r)} trades, {100 * sum(x > 0 for x in r) / len(r):.0f} % gagnants, {rtxt(np.mean(r))} en moyenne")
+    if not out:
+        return ""
+    n, gain = valeur_avis(state)
+    if n:
+        out.append(f"• Avis de Claude : {n} avis + ou -, " + (f"{rtxt(gain)} par avis" if n >= APPREND_MIN else f"trop tôt pour juger (il en faut {APPREND_MIN})")
+                   + ("" if poids_avis(state) else " → il n'aide pas, je ne le compte plus"))
+    return "📐 *Les notes ont-elles raison ?*\n" + "\n".join(out)
+
+
 def heure_tranche(h):
     return next((k for a, b, k in ((8, 9, "8-9h"), (10, 12, "10-12h"), (13, 14, "13-14h"), (15, 17, "15-17h"), (18, 20, "18-20h"),
                                    (21, 23, "21-23h")) if a <= h <= b), None)
@@ -3455,20 +3634,17 @@ def cas_semblables(t, tf, ts):
 
 
 def bilan_notes(state):
-    """Résultat réel des trades selon la note donnée : Claude voit s'il est trop généreux."""
-    notes, by = state.get("notes", {}), {}
-    for j in state.get("journal", []):
-        n = notes.get(j.get("tid"))
-        if n:
-            by.setdefault(int(n), []).append(j["r"])
-    if sum(map(len, by.values())) < 10:
-        return ""
-    return ("\nTES NOTES PASSÉES (résultat réel, petit échantillon) : "
-            + " · ".join(f"{n}/10 : {len(v)} trades, {np.mean(v):+.2f}R" for n, v in sorted(by.items())))
+    """Résultat réel des avis passés : Claude voit si ses + et ses - avaient raison."""
+    out = []
+    for a in (1, 0, -1):
+        v = [x[4] - MESURE_BASE[x[1]][x[2]][1] for x in state.get("notes_hist", []) if x[3] == a]
+        if v:
+            out.append(f"avis {a:+d} : {len(v)} trades, {np.mean(v):+.2f}R par rapport à ce que la base prévoyait")
+    return "\nTES AVIS PASSÉS (résultat réel, petit échantillon) : " + " · ".join(out) if sum(1 for x in state.get("notes_hist", []) if x[3]) >= 10 else ""
 
 
 SYSTEM_PROMPT = """Tu es un trader professionnel spécialisé dans l'or (XAUUSD) en intraday et un gestionnaire de risque exigeant.
-Un système automatique (indicateur « Confluence Pro ») propose un trade. Ton rôle : noter ce trade pour décider s'il mérite d'être pris, en t'appuyant sur les principes des grands classiques du trading :
+Un système automatique (indicateur « Confluence Pro ») propose un trade. Ton rôle : dire si ce trade est meilleur, égal ou moins bon que ce que sa note de base annonce, en t'appuyant sur les principes des grands classiques du trading :
 - Tendance et unités de temps multiples (Elder, Triple Screen ; Murphy) : un signal contre la tendance supérieure est plus faible.
 - Contexte et action des prix (Al Brooks) : tendance claire ou range ? qualité de la bougie signal ? marché trop étendu loin de sa moyenne ?
 - Supports et résistances : un achat juste sous une résistance (plus haut d'hier, sommet récent, chiffre rond, haut du range Asie) ou une vente juste au-dessus d'un support laisse peu de place ; il faut idéalement au moins 1R de champ libre jusqu'au premier obstacle.
@@ -3477,12 +3653,12 @@ Un système automatique (indicateur « Confluence Pro ») propose un trade. Ton 
 - Annonces économiques : éviter d'entrer dans les 30 minutes avant une annonce USD à fort impact (CPI, NFP, FOMC, PCE…). Juste après, un « news trade » est possible, seulement dans le sens du chiffre et de la réaction du prix.
 - Gestion du risque (Van Tharp, Mark Douglas) : penser en R et en probabilités, être sélectif, ne garder que les configurations au-dessus de la moyenne.
 
-COMPLÉMENT — grille des grands livres de trading. Elle s'AJOUTE aux règles ci-dessus, aux mesures plus bas et à la logique propre de chaque méthode ; elle ne les remplace jamais. Sers-t'en pour affiner la note (confirmations en plus, défauts en plus), pas pour rejeter une méthode parce qu'elle raisonne autrement (un order block ou un sweep ICT n'a pas besoin d'une figure de Nison pour être valide) :
+COMPLÉMENT — grille des grands livres de trading. Elle s'AJOUTE aux règles ci-dessus, aux mesures plus bas et à la logique propre de chaque méthode ; elle ne les remplace jamais. Sers-t'en pour repérer un défaut ou un atout net, pas pour rejeter une méthode parce qu'elle raisonne autrement (un order block ou un sweep ICT n'a pas besoin d'une figure de Nison pour être valide) :
 - Livermore (Mémoires d'un spéculateur) : trader dans la ligne de moindre résistance (structure de sommets et creux indiquée dans le contexte) ; entrer près d'un point pivot qui vient de céder, pas au milieu de nulle part ; ne pas forcer un trade dans un marché qui hésite.
 - Nison (bougies japonaises) : une figure n'a de valeur qu'à un niveau important et dans le contexte ; une figure qui confirme est un plus, une figure qui CONTREDIT le trade (indiquée dans le contexte) est un défaut.
-- Aziz (Comment vivre du day trading) : setups nets ; pour un 9 ou un 10, idéalement 2R de champ libre jusqu'au premier obstacle.
+- Aziz (Comment vivre du day trading) : setups nets ; idéalement 2R de champ libre jusqu'au premier obstacle.
 - Schwager (Les magiciens des marchés) : le stop doit être à un endroit logique, là où l'idée est invalidée.
-- Douglas (Traders : entrez dans la zone) et Hougaard (Best Loser Wins) : chaque trade n'est qu'un parmi une série, un bon setup peut perdre ; si le contexte signale plusieurs pertes d'affilée, sois plus exigeant (risque de trade de revanche).
+- Douglas (Traders : entrez dans la zone) et Hougaard (Best Loser Wins) : chaque trade n'est qu'un parmi une série, un bon setup peut perdre.
 
 Études de référence (à utiliser comme repères, pas comme certitudes) :
 - Moskowitz, Ooi & Pedersen, « Time Series Momentum » (2012) ; Hurst, Ooi & Pedersen, « A Century of Evidence on Trend-Following » (2017) : sur les contrats à terme, matières premières comprises, la tendance des derniers mois tend à continuer.
@@ -3491,10 +3667,10 @@ COMPLÉMENT — grille des grands livres de trading. Elle s'AJOUTE aux règles c
 - Barber, Lee, Liu & Odean : la majorité des day traders perdent de l'argent après frais ; la sélectivité est essentielle.
 
 Mesures faites sur XAUUSD de 2021 à 2026 avec les règles de ce bot (0,40 $ de frais, SL = 1R, TP 1R/2R/3R) :
-- Cinq stratégies de fond votent sur chaque trade (tendance D1, momentum 60 jours, tendance H4, tendance H1, régime). Résultat moyen par trade selon leur accord : 2/5 ou moins -0,09R ; 3/5 -0,11R ; 4/5 +0,03R ; 5/5 +0,19R. L'accord complet est la seule zone gagnante : sois nettement plus exigeant quand il manque des voix, surtout D1 ou H4.
+- Cinq stratégies de fond votent sur chaque trade (tendance D1, momentum 60 jours, tendance H4, tendance H1, régime). Résultat moyen par trade selon leur accord : 2/5 ou moins -0,09R ; 3/5 -0,11R ; 4/5 +0,03R ; 5/5 +0,19R. L'accord complet est la seule zone gagnante (déjà compté dans la base).
 - La méthode Tendance H1 avec 5/5 gagne environ +0,19R par trade, et perd un peu à 3/5 (-0,05R).
 
-Ce que montrent les recherches et tests récents sur l'or (à connaître avant de noter) :
+Ce que montrent les recherches et tests récents sur l'or (à connaître avant de donner ton avis) :
 - Suivi de tendance et cassures : les familles qui tiennent le mieux d'une période à l'autre. Les achats « parce que ça a baissé » et les rebonds de RSI ou de Bollinger, réglés sur le passé, échouent le plus souvent ensuite. Un trade contre la tendance doit donc avoir un motif bien plus fort.
 - Concepts ICT/SMC (order block, FVG, CHoCH, prise de liquidité) : testés mécaniquement et seuls, ils ne battent pas des entrées au hasard. Ils servent à placer l'entrée et le SL, pas à créer un avantage : c'est l'accord avec la tendance D1/H4/H1 qui compte.
 - Frais : plus le SL est serré, plus le spread mange le gain. Un SL sous 0,15 % du prix est un défaut.
@@ -3502,34 +3678,31 @@ Ce que montrent les recherches et tests récents sur l'or (à connaître avant d
 - Séries : même un bon système (56 % de TP1 touchés à 5/5) enchaîne plusieurs pertes. Une perte récente ne rend pas le prochain trade meilleur.
 - Prudence : ces moyennes profitent d'un or très directionnel en 2025-2026 ; en 2022-2024, même les 5/5 étaient proches de zéro.
 
-MÉTHODE OBLIGATOIRE avant de noter. Fais ces étapes dans le champ « analyse », dans l'ordre, puis seulement donne la note :
-1. Base : lis « CAS SEMBLABLES ». Si leur résultat moyen est négatif, pars de 5 ; s'il est positif, pars de 6 ; s'il est absent ou trop petit, pars de 5.
-2. Tendance : D1, momentum, H4 et H1 vont-ils dans le sens du trade ? Lequel s'oppose ?
-3. Place : à combien de R est le premier obstacle réel (niveau d'hier, Asie, sommet ou creux, chiffre rond de 50 ou 100 $) ? Moins de 1R est un défaut sérieux.
-4. Déclencheur et SL : la bougie signal confirme-t-elle ? Le SL est-il derrière un niveau logique, ou juste derrière une liquidité évidente ?
-5. Moment : heure, annonces, volatilité, marché déjà trop étendu ?
-6. L'avocat du diable : quelle est la meilleure raison de NE PAS prendre ce trade ? Si elle est solide, baisse la note.
-Ajoute ou retire des points selon ces étapes. Plafond : si les cas semblables sont négatifs en moyenne, la note maximale est 8. Utilise seulement les données fournies ; si une donnée manque, dis-le au lieu de la supposer. Si « TES NOTES PASSÉES » montre que tes bonnes notes perdent, sois plus sévère, sans conclure trop vite sur peu de trades.
-
-Le nombre de stratégies d'accord est indiqué dans le contexte. Un trade qui n'a pas la majorité (moins de 3/5) ne sera envoyé que si tu lui donnes au moins 8/10 : réserve cette note à une configuration vraiment nette.
+LA NOTE : une base sur 10, mesurée sur 5 ans, t'est donnée avec le trade. Tu ne la recalcules pas. Tu donnes seulement un AVIS : "-1", "0" ou "+1", pour ce que le test ne voit pas : actualité, annonces, obstacle proche, état inhabituel du marché.
+Déjà testés, ils n'améliorent PAS la note : accord des 5 stratégies, confirmation, RSI, ADX, heure, distance du SL, élan de la bougie, pertes récentes. Ne donne jamais un + ou un - pour ces raisons.
+Fais ces étapes dans le champ « analyse », dans l'ordre, puis seulement donne l'avis :
+1. Actualité : une annonce ou une nouvelle va-t-elle nettement dans le sens du trade, ou contre lui ?
+2. Place : le premier obstacle MAJEUR (niveau d'hier, sommet ou creux, chiffre rond de 50 ou 100 $) est-il tout près de l'entrée ?
+3. SL : est-il derrière un niveau logique, ou juste derrière une liquidité évidente ?
+4. Marché : y a-t-il quelque chose d'anormal (jour férié, gap, mouvement déjà extrême) ?
+5. L'avocat du diable : quelle est la meilleure raison de NE PAS prendre ce trade ?
+Utilise seulement les données fournies ; si une donnée manque, dis-le au lieu de la supposer.
 
 Le signal vient d'une de ces deux méthodes (indiquée dans le message) ; juge-le selon SA logique :
 - Tendance H1 : suivi de tendance ; vérifie que le prix n'est pas déjà trop étendu, que la cassure ou le repli est net et qu'il reste de la place jusqu'au prochain niveau majeur.
 - Confluence Pro : indicateurs de tendance et de momentum, déclenchés par un pullback, une cassure ou la cassure du range d'ouverture.
 Tu reçois (parfois) le graphique, l'analyse du soir (le plan préparé la veille : un trade qui le contredit doit avoir une très bonne raison), les niveaux clés avec leur distance en R, les indicateurs, les annonces, les titres de presse récents sur l'or, le résultat de la « Time Machine » (simulation Monte Carlo des prochaines heures et historique des signaux passés) et les 40 dernières bougies.
-Les titres de presse sont des pistes, pas des faits : ne t'appuie pas sur un titre seul. La Time Machine est une simulation, pas une prédiction : utilise-la comme un contrôle de réalité (si le SL sort plus souvent que le TP1, sois plus exigeant).
-Donne une NOTE de 1 à 10 à la QUALITÉ DU TRADE proposé (pas à ta certitude) : un mauvais trade dont tu es sûr qu'il est mauvais a une note basse.
-- 10 : configuration exceptionnelle, tout est aligné (tendance, niveau, déclencheur, volume, session), champ libre d'au moins 2R, aucune objection.
-- 9 : très bon trade, à prendre ; au plus une réserve mineure.
-- 8 : presque valide ; bon trade, mais il manque une confirmation nette.
-- 7 : risqué ; idée défendable, mais un vrai défaut (obstacle proche, contre-tendance, range, volume absent…).
-- 5-6 : médiocre. 1-4 : mauvais.
-Les notes 9 et 10 sont marquées « à prendre » et engagent de l'argent réel : elles doivent rester rares et se mériter. Ne gonfle jamais une note ; dans le doute, mets la plus basse. Ne modifie pas l'entrée, le SL ni les TP.
+Les titres de presse sont des pistes, pas des faits : ne t'appuie pas sur un titre seul. La Time Machine est une simulation, pas une prédiction : utilise-la comme un contrôle de réalité (elle ne suffit pas à elle seule pour un + ou un -).
+Donne ton AVIS :
+- "+1" : un élément précis et vérifiable rend ce trade nettement meilleur que ceux de sa base.
+- "-1" : un défaut précis et vérifiable le rend nettement moins bon.
+- "0" : rien de net. C'est le cas le plus fréquent ; dans le doute, réponds "0".
+Tes avis sont comparés aux résultats réels : sois juste, pas optimiste. Ne modifie pas l'entrée, le SL ni les TP.
 Réponds UNIQUEMENT avec un objet JSON valide, en français, sans texte autour :
-{"analyse": "les 6 étapes, une phrase courte chacune (120 mots max au total)", "note": entier de 1 à 10, "resume": "une phrase courte (20 mots max)", "raisons": ["raison 1", "raison 2", "raison 3"], "vigilance": "le principal point à surveiller, en quelques mots", "lecon": "le principe des livres qui compte le plus pour ce trade, avec l'auteur (15 mots max)", "news_trade": true si une actualité en cours est le moteur principal du mouvement et va dans le sens du trade, sinon false}"""
+{"analyse": "les 5 étapes, une phrase courte chacune (120 mots max au total)", "avis": "-1", "0" ou "+1", "resume": "une phrase courte (20 mots max)", "raisons": ["raison 1", "raison 2", "raison 3"], "vigilance": "le principal point à surveiller, en quelques mots", "lecon": "le principe des livres qui compte le plus pour ce trade, avec l'auteur (15 mots max)", "news_trade": true si une actualité en cours est le moteur principal du mouvement et va dans le sens du trade, sinon false}"""
 
 
-def ask_claude(png, context, t, tf, cfg):
+def ask_claude(png, context, t, tf, cfg, state, fiche):
     side = "ACHAT (long)" if t["dir"] == 1 else "VENTE (short)"
     m = method_of(t)
     trade_txt = (
@@ -3541,6 +3714,7 @@ def ask_claude(png, context, t, tf, cfg):
         + 
 f"Entrée {px(t['entry'])} · SL {px(t['sl0'])} (risque {t['risk']:.2f} $ = 1R) · "
         f"TP1 {px(t['tp1'])} (1R) · TP2 {px(t['tp2'])} (2R) · TP3 {px(t['tp3'])} (3R)\n\n"
+        f"Base de la note : {fiche['note']}/10 (accord {fiche['accord']}/5, confirmation nette {fiche['nette']:+d})\n\n"
         f"Contexte de marché :\n{context}"
     )
     content = []
@@ -3550,16 +3724,20 @@ f"Entrée {px(t['entry'])} · SL {px(t['sl0'])} (risque {t['risk']:.2f} $ = 1R) 
         content.append({"type": "image", "source": {"type": "base64", "media_type": "image/png",
                                                      "data": base64.b64encode(png).decode()}})
     content.append({"type": "text", "text": trade_txt})
-    verdict, err = call_claude(cfg, SYSTEM_PROMPT, content, max(1500, int(cfg.get("ai_max_tokens", 600))), need="note")
+    verdict, err = call_claude(cfg, SYSTEM_PROMPT, content, max(1500, int(cfg.get("ai_max_tokens", 600))), need="avis")
     if verdict is None:
         print(f"Note de Claude : échec ({err})")
         return None, err
-    note = int(round(float(verdict["note"])))
-    if not 1 <= note <= 10:
-        return None, f"API Claude : note invalide ({verdict['note']})"
-    verdict["note"] = note
-    print(f"Note de Claude : {note}/10 · {verdict.get('analyse', 'analyse absente')}")
-    verdict["decision"] = tier_of(note, cfg)  # la décision vient toujours de la note
+    try:
+        avis = int(float(str(verdict["avis"]).replace("+", "")))
+    except ValueError:
+        avis = 9
+    if avis not in (-1, 0, 1):
+        return None, f"avis invalide ({verdict['avis']})"
+    verdict["fiche"] = noter(state, fiche, avis)
+    verdict["note"] = verdict["fiche"]["note"]
+    print(f"Avis de Claude : {avis:+d}, note {verdict['note']}/10 · {verdict.get('analyse', 'analyse absente')}")
+    verdict["decision"] = tier_of(verdict["note"], cfg)  # la décision vient toujours de la note
     return verdict, None
 
 
@@ -3587,7 +3765,7 @@ def call_claude(cfg, system, content, max_tokens, need):
                 last_err = f"API Claude : pas de JSON (stop={resp.get('stop_reason')}) : {text[:200] or 'texte vide'}"
                 continue
             out = json.loads(text[i: j + 1], strict=False)  # accepte un retour à la ligne dans l'analyse
-            if not out.get(need):
+            if out.get(need) in (None, ""):
                 last_err = f"API Claude : champ « {need} » absent"
                 continue
             return out, None
@@ -3712,24 +3890,13 @@ def review_signal(df, x, t, tf, cfg, source, state, events=()):
         return "SANS_IA"
 
     streak = losing_streak(state)
+    fiche = mesurer_or(state, t) or dict(g="or55", b=5, c=0, a=0, nette=0, accord=sum(map(bool, v)), note=5)
     verdict, err = ask_claude(png, market_context(df, x, t, tf, news, tm_txt, plan_for_prompt(state), streak)
-                              + cas_semblables(t, tf, last) + bilan_notes(state), t, tf, cfg)
+                              + cas_semblables(t, tf, last) + bilan_notes(state), t, tf, cfg, state, fiche)
     if verdict is None:
         print(f"{tf} : {err}")
-        if solo:
-            return "VOTE"  # sans la note de Claude, une stratégie seule ne suffit pas
-        if cfg.get("if_ai_fails", "send") == "send" and (size_ok(t, cfg) or sum(map(bool, v)) == 5):
-            send_photo(png, f"Signal {sig_name(t, tf)}")
-            send(format_signal(t, tf, cfg, note="⚠️ Analyse Claude indisponible : vérifie le graphique toi-même."), buttons=kb)
-            return "SANS_IA"
-        return "ERREUR_IA"
-
+        verdict = dict(fiche=fiche, note=fiche["note"], decision=tier_of(fiche["note"], cfg), resume="Avis de Claude indisponible : note mesurée seule.")
     dec, note = verdict["decision"], verdict["note"]
-    tilt = cfg.get("tilt_losses", 2)
-    if tilt and streak >= tilt and dec == "PRENDRE" and note < cfg.get("ai_take_min", 9) + cfg.get("tilt_extra_note", 1):
-        dec = "PRESQUE"  # Douglas / Hougaard : après une série de pertes, seuls les meilleurs setups passent
-        verdict["vigilance"] = (f"{streak} pertes d'affilée : il faut {cfg.get('ai_take_min', 9) + cfg.get('tilt_extra_note', 1)}/10 "
-                                "pour « à prendre ». Pas de trade de revanche.")
     if solo and note < cfg.get("vote_solo_note", 8):
         print(f"{tf} {METHOD_LABEL[method_of(t)]} : {sum(v)}/5 stratégies et note {note}/10, pas assez bon pour partir seul")
         return "VOTE"
@@ -3739,10 +3906,12 @@ def review_signal(df, x, t, tf, cfg, source, state, events=()):
     if dec != "EVITER" and not size_ok(t, cfg):
         dec = "TAILLE"
     state.setdefault("notes", {})[tid_of(tf, method_of(t), t["opened"])] = note
+    if method_of(t) != "news":
+        state.setdefault("fiches", {})[tid_of(tf, method_of(t), t["opened"])] = verdict["fiche"]
     print(f"{tf} : Claude → {dec} {note}/10 · {verdict.get('resume', '')}")
-    cinq = sum(map(bool, v)) == 5 and dec != "TAILLE"
+    cinq = sum(map(bool, v)) == 5
     if cinq:
-        dec = "PRENDRE"  # accord complet : pris automatiquement sur tous les comptes actifs, la note de Claude reste une information
+        dec = "PRENDRE"  # accord complet : pris automatiquement sur tous les comptes actifs, la note reste une information
     if dec == "PRENDRE":
         send_photo(png, f"{sig_name(t, tf)} · note {note}/10")
     if dec != "EVITER" or cfg.get("send_rejected", False):
@@ -3756,11 +3925,15 @@ def review_signal(df, x, t, tf, cfg, source, state, events=()):
             extra += ("\n" if extra else "") + conf_txt(confirmation(state, "or", t["dir"], "C3" if method_of(t) == "confluence" else "T1"), "55" if cinq else "or")
         except Exception as e:  # noqa: BLE001
             print(f"Confirmation impossible ({e})")
-        head = f"{'✅ *À PRENDRE · accord 5/5*' if cinq else TIER_LABEL[dec]} · Claude {note}/10"
+        cinq_txt = "✅ *À PRENDRE · accord 5/5*" if note >= cfg.get("ai_take_min", 8) else "🟠 *MOYEN · accord 5/5*" if note >= cfg.get("ai_risky_min", 6) \
+            else "⚠️ *PEU CONFIRMÉ · accord 5/5* (pris automatiquement quand même)"
+        head = f"{cinq_txt if cinq else TIER_LABEL[dec]} · note {note}/10"
         if t.get("news"):
             head = "⚡ *NEWS TRADE* · " + head
         if solo:
             head += f"\n☝️ Signal isolé : seulement {sum(v)}/5 stratégies d'accord, envoyé pour la qualité de l'analyse"
+        if method_of(t) != "news":
+            extra = note_txt(verdict["fiche"]) + ("\n" if extra else "") + extra
         send(format_signal(t, tf, cfg, verdict, note=extra, status=head), buttons=kb)
     return dec
 
@@ -3814,7 +3987,7 @@ def weekly_report(state, cfg, week):
         why = {}
         for j in rejected:
             why[j.get("dec", "?")] = why.get(j.get("dec", "?"), 0) + 1
-        names = {"PRESQUE": "presque valides 8/10", "RISQUE_IA": "risqués 7/10", "EVITER": "non validés par Claude", "NEWS": "annonces", "RISQUE": "contrôle du risque", "TM": "Time Machine",
+        names = {"PRESQUE": "presque valides 8/10", "RISQUE_IA": "moyens 6-7/10", "EVITER": "note 5 ou moins", "NEWS": "annonces", "RISQUE": "contrôle du risque", "TM": "Time Machine",
                  "VOTE": "accord trop faible, non envoyés", "NUIT": "nuit 0h-8h, non envoyés", "TAILLE": "trop gros pour le compte"}
         detail = ", ".join(f"{names.get(k, k)} {v} ({sum(j['r'] for j in rejected if j.get('dec') == k):+.2f}R)"
                            for k, v in why.items())
@@ -3864,7 +4037,7 @@ def maybe_weekly_report(state, cfg, force=False):
     after_close = (ny.day_of_week == 4 and ny.hour >= 17) or ny.day_of_week == 5 or (ny.day_of_week == 6 and ny.hour < 18)
     week = week_id(now)
     if force or (cfg.get("weekly_report", True) and after_close and state.get("last_report") != week):
-        send(weekly_report(state, cfg, week) + "\n" + my_r_report(state, cfg, week, head=False) + res_bilan(cfg))
+        send(weekly_report(state, cfg, week) + "\n" + my_r_report(state, cfg, week, head=False) + (f"\n\n{nb}" if (nb := notes_bilan(state)) else "") + res_bilan(cfg))
         if not force:
             state["last_report"] = week
 
@@ -3889,6 +4062,7 @@ def save_state(state):
     keep = sorted(state["decisions"])[-500:]
     state["decisions"] = {k: state["decisions"][k] for k in keep}
     state["notes"] = {k: v for k, v in state.get("notes", {}).items() if k in state["decisions"]}
+    state["fiches"] = {k: v for k, v in state.get("fiches", {}).items() if k in state["decisions"]}
     state["calage_trades"] = {k: v for k, v in state.get("calage_trades", {}).items() if k in state["decisions"]}
     state["pris"] = {k: v for k, v in state.get("pris", {}).items() if k.split("|")[-1] >= cutoff}
     state["journal_meca"] = [j for j in state.get("journal_meca", []) if j["t"] >= cutoff]
@@ -3917,7 +4091,7 @@ def followup(ev, tid, dec, tf, cfg, source, state):
     if dec in ("PRENDRE", "SANS_IA"):
         return msg
     note = state.get("notes", {}).get(tid)
-    head = TIER_LABEL.get(dec, TIER_LABEL["EVITER"]) + (f" · Claude {note}/10" if note else "") + (" · ⚡ news" if ev["trade"].get("news") else "")
+    head = TIER_LABEL.get(dec, TIER_LABEL["EVITER"]) + (f" · note {note}/10" if note else "") + (" · ⚡ news" if ev["trade"].get("news") else "")
     if dec in ("NEWS", "RISQUE", "TM"):
         head += {"NEWS": " · annonce", "RISQUE": " · contrôle du risque", "TM": " · Time Machine"}[dec]
     msg = f"{head} · suivi\n{msg}"
@@ -3939,6 +4113,7 @@ def journal_exit(state, cfg, e, tf, method, dec, tid=None):
                  nv=sum(tr["votes"]) if tr.get("votes") else None, news=bool(tr.get("news")),
                  tid=tid, r1=r_positions(tr, e["kind"], 1, cfg), r3=r_positions(tr, e["kind"], 3, cfg))
         )
+        noter_resultat(state, state.get("fiches", {}).get(tid), tr["realized"] - FRAIS["or"] / tr["risk"], e["time"])
     if dec in SENT_DECISIONS and cfg.get("daily_stop", True):
         day = ny_day(pd.DatetimeIndex([e["time"]]))[0]
         day_r = sum(j["r"] for j in state["journal"] if j.get("ok", True) and j["tf"] == tf
@@ -3953,6 +4128,8 @@ def add_followed(state, tf, t, dec, checked):
     """Enregistre le trade avec ses prix FIGÉS : le suivi ne dépend plus d'un nouveau calcul des signaux passés."""
     tid = tid_of(tf, method_of(t), t["opened"])
     state["decisions"][tid] = dec
+    if dec != "NUIT" and tid not in state.setdefault("fiches", {}) and (f := mesurer_or(state, t)):
+        state["fiches"][tid] = f  # trade non analysé par Claude : la note mesurée est quand même suivie
     if dec in SENT_DECISIONS or dec in FILTERED_DECISIONS:
         state.setdefault("suivis", {})[tid] = dict(tf=tf, dec=dec, checked=checked.isoformat(), trade=_trade_to_json(t))
         executer_auto(cfg_now(), state, tid, t, dec)
@@ -4331,7 +4508,7 @@ def _trade_from_json(t):
     return t
 
 
-BOT_VERSION = "4.6.1-lots-nasdaq"
+BOT_VERSION = "4.7.0-note-mesuree"
 
 
 def load_cadre(cfg):
@@ -4362,10 +4539,13 @@ def alerte(state, cle, texte):
 CLAVIER = {"keyboard": [[{"text": "💼 Compte live"}, {"text": "🏆 FTMO"}], [{"text": "⚡ Démo"}, {"text": "🧩 Stratégies"}, {"text": "📊 Bilan"}]],
            "resize_keyboard": True, "is_persistent": True}
 NOUVEAU = "\n".join([
-    "🆕 *Bot mis à jour (v4.6.1) : lots du Nasdaq*",
-    "📏 0,12 lot sur le Nasdaq équivaut à 0,01 lot sur l'or.",
-    "💼 Live : 1 × 0,12 · 🏆 FTMO : 3 × 0,12 · ⚡ Démo : 4 positions, chacune de 0,12 lot par 2 000 $ de solde.",
-    "Les lots de l'or, les 5/5 automatiques et les boutons ne changent pas."])
+    "🆕 *Bot mis à jour (v4.7) : nouvelle note et TP partout*",
+    "📐 La note regarde combien de tes autres stratégies sont d'accord. 8 à 10 : bon trade · 6 et 7 : moyen · 5 ou moins : à éviter.",
+    "🧠 Claude ajoute ou enlève 1 point au maximum (news, obstacle proche).",
+    "🎯 Tous les trades ont un TP. Ceux qui sortent sur leur signal ont un TP lointain : 10R sur le Nasdaq, 15R sur l'or.",
+    "🛡️ Le bot vérifie le SL et le TP chez le broker, et les remet s'il en manque un.",
+    "✋ SL plus proche pour Dual Thrust (or et Nasdaq) et Zone de bruit Nasdaq : la moitié de l'ATR du jour au maximum.",
+    "Les entrées, les autres SL, les lots, les 5/5 automatiques et les boutons ne changent pas."])
 
 
 def run_once(cfg, state):
@@ -4388,6 +4568,10 @@ def run_once(cfg, state):
         controle_live(cfg, state)
     except Exception as e:  # noqa: BLE001
         print(f"Contrôle du lot live impossible ({e})")
+    try:
+        proteger(cfg, state)
+    except Exception as e:  # noqa: BLE001
+        print(f"Contrôle SL/TP : erreur ({e})")
     save_state(state)
     update_spot_shift(state)
     old = state.get("version")
@@ -4463,6 +4647,10 @@ def run_once(cfg, state):
                 fn(cadre, cfg, state)
             except Exception as e:  # noqa: BLE001
                 print(f"{fn.__name__} : erreur ({e})")
+    try:  # les trades Confluence et Tendance viennent d'être ouverts : même contrôle tout de suite
+        proteger(cfg, state)
+    except Exception as e:  # noqa: BLE001
+        print(f"Contrôle SL/TP : erreur ({e})")
     check_commands(cfg, state)
     maybe_weekly_report(state, cfg)
     save_state(state)
@@ -4572,7 +4760,8 @@ def run_test(cfg, state=None):
         news, _ = news_around(df.index[-1])
         png = chart_png(df, x, t, tf, cfg)
         verdict, err = ask_claude(png, market_context(df, x, t, tf, news, tm_txt) + cas_semblables(t, tf, df.index[-1])
-                                  + bilan_notes(state or {}), t, tf, cfg)
+                                  + bilan_notes(state or {}), t, tf, cfg, state or {},
+                                  mesurer(state or {}, "or55", sum(map(bool, t["votes"])), confirmation(state if state is not None else {}, "or", t["dir"], "C3")))
         if verdict is None:
             item(False, "Claude", err[:200])
         else:
@@ -4727,6 +4916,10 @@ def listen(cfg, state):
             save_state(state)
         if time.time() > garde_a:
             garde_a = time.time() + 60
+            try:
+                proteger(cfg, state)
+            except Exception as e:  # noqa: BLE001
+                print(f"Contrôle SL/TP : erreur ({e})")
             for c in ("ftmo", "live"):
                 try:
                     garde(cfg, state, c)
