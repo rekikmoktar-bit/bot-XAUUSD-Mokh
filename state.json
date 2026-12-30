@@ -3459,8 +3459,8 @@
    }
   },
   "jour": {
-   "date": "2026-12-30",
-   "solde": 10128.14
+   "date": "2026-12-31",
+   "solde": 10214.75
   },
   "echecs": 0,
   "symbole": "XAUUSD",
@@ -3567,8 +3567,8 @@
   "depart": 100.0,
   "empreinte_ref": "b6eaf316",
   "jour": {
-   "date": "2026-12-30",
-   "solde": 138.09
+   "date": "2026-12-31",
+   "solde": 160.02
   },
   "semaine": {
    "date": "2026-12-28",
