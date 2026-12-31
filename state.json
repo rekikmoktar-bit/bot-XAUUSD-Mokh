@@ -3440,9 +3440,8 @@
   "symboles_pour": "721b6956",
   "empreinte_ref": "721b6956",
   "jour": {
-   "date": "2026-12-31",
-   "solde": 145282.07,
-   "stop": true
+   "date": "2027-01-01",
+   "solde": 127937.76
   },
   "semaine": {
    "date": "2026-12-28",
@@ -3662,9 +3661,8 @@
    }
   },
   "jour": {
-   "date": "2026-12-31",
-   "solde": 10214.75,
-   "stop": true
+   "date": "2027-01-01",
+   "solde": 9999.31
   },
   "echecs": 0,
   "symbole": "XAUUSD",
@@ -3791,9 +3789,8 @@
   "depart": 100.0,
   "empreinte_ref": "b6eaf316",
   "jour": {
-   "date": "2026-12-31",
-   "solde": 160.02,
-   "stop": true
+   "date": "2027-01-01",
+   "solde": 119.96
   },
   "semaine": {
    "date": "2026-12-28",
