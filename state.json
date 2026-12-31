@@ -4,8 +4,8 @@
   "15m": "2026-12-25T21:45:00+00:00",
   "15m|ob": "2026-12-25T21:45:00+00:00",
   "15m|ict": "2026-12-25T21:45:00+00:00",
-  "1h|tendance": "2026-12-31T05:00:00+00:00",
-  "30m": "2026-12-31T06:00:00+00:00"
+  "1h|tendance": "2026-12-31T06:00:00+00:00",
+  "30m": "2026-12-31T06:30:00+00:00"
  },
  "journal": [
   {
@@ -2709,10 +2709,6 @@
  "tg_offset": 541853639,
  "calage": [
   [
-   1798696917,
-   19.79
-  ],
-  [
    1798697159,
    20.18
   ],
@@ -2755,6 +2751,10 @@
   [
    1798700157,
    19.86
+  ],
+  [
+   1798700503,
+   19.79
   ]
  ],
  "calage_trades": {
@@ -2847,10 +2847,6 @@
  },
  "calage_hl": [
   [
-   1798696917,
-   -1.92
-  ],
-  [
    1798697159,
    -2.11
   ],
@@ -2893,13 +2889,17 @@
   [
    1798700157,
    -2.18
+  ],
+  [
+   1798700503,
+   -2.42
   ]
  ],
  "suivis": {
   "1h|tendance|2026-12-31T02:00:00+00:00": {
    "tf": "1h",
    "dec": "NUIT",
-   "checked": "2026-12-31T06:50:00+00:00",
+   "checked": "2026-12-31T06:55:00+00:00",
    "trade": {
     "dir": 1,
     "entry": 3566.23,
@@ -2940,9 +2940,9 @@
  "cadre_ko": 0,
  "plan": {
   "biais": "vente",
-  "resume": "Les 4 tendances (D1, momentum 60 jours, H4, H1) sont baissi\u00e8res, et l'ADX \u00e0 37 confirme une tendance forte. Le prix est pr\u00e8s du bas de la s\u00e9ance (3 514.75), donc mieux vaut attendre un rebond rejet\u00e9 ou une cassure confirm\u00e9e plut\u00f4t que vendre en poursuivant le mouvement.",
-  "achat": "\u00c0 \u00e9viter sauf changement net : il faudrait une cl\u00f4ture H1 au-dessus de 3 569.75 (haut de la s\u00e9ance), apr\u00e8s avoir repris 3 544.35. Ce serait un achat contre la tendance, avec peu de marge avant 3 623.25.",
-  "vente": "Deux sc\u00e9narios. Soit un rebond vers 3 538-3 545 rejet\u00e9 (m\u00e8che haute et cl\u00f4ture H1 sous 3 538.45). Soit une cl\u00f4ture H1 sous 3 514.75, avec le chiffre rond 3 500 comme premier objectif.",
+  "resume": "L'or est \u00e0 3 569,01 et le biais reste \u00e0 la vente : tendances D1, 60 jours et H4 baissi\u00e8res. La nuit a chang\u00e9 la situation : le prix a balay\u00e9 le plus bas de la veille (3 509,41), puis il a rebondi d'environ 60 $ au-dessus du plus haut de la veille (jusqu'\u00e0 3 578,21). Le H1 est maintenant neutre et l'ADX 1h est pass\u00e9 de 37 \u00e0 30. Le titre sur un 4e mois de baisse avec une Fed ferme va dans le sens vendeur, mais ce n'est qu'une piste. Aucune annonce US aujourd'hui, donc ce sont surtout les niveaux qui comptent.",
+  "achat": "\u00c0 \u00e9viter, car il irait contre la tendance : il faudrait une cl\u00f4ture H1 au-dessus de 3 578,21 (plus haut d'Asie), avec peu de marge avant 3 623,25.",
+  "vente": "Apr\u00e8s un rebond vers 3 569,81-3 578,21 rejet\u00e9 (m\u00e8che haute puis cl\u00f4ture H1 sous 3 569,75), objectifs 3 544,35, 3 531,75, puis 3 514,75 et 3 509,41. Une cl\u00f4ture H1 sous 3 531,75 renforcerait aussi la vente.",
   "niveaux": [
    "3 500 : chiffre rond sous le plus bas du jour, probables ordres stop group\u00e9s, premier objectif de vente",
    "3 514.75 : plus bas de la s\u00e9ance et du mois, une cl\u00f4ture H1 en dessous confirme la baisse",
@@ -2950,14 +2950,14 @@
    "3 538.45 - 3 544.35 : plus bas et cl\u00f4ture de la veille, zone de r\u00e9sistance \u00e0 tester pour vendre",
    "3 569.75 : haut de la s\u00e9ance, une cl\u00f4ture H1 au-dessus remet la vente en doute"
   ],
-  "eviter": "Ne pas vendre en poursuivant le mouvement juste au-dessus de 3 514.75 sans rebond ni cl\u00f4ture H1 sous ce niveau. Prudence aussi le 31/12 : aucune annonce US importante, et la liquidit\u00e9 sera probablement plus faible en fin de journ\u00e9e avec le jour f\u00e9ri\u00e9 du 1er janvier. Mieux vaut trader surtout pendant Londres et le d\u00e9but de New York.",
+  "eviter": "Ne pas vendre en plein milieu du rebond, sans rejet ni cl\u00f4ture H1 sous le niveau. Ne pas courir apr\u00e8s la baisse pr\u00e8s de 3 509-3 515, et ne pas acheter juste parce que le rebond a \u00e9t\u00e9 fort. \u00c9viter la fin de journ\u00e9e, quand la liquidit\u00e9 sera faible, et les premi\u00e8res minutes de Londres, o\u00f9 les m\u00e8ches sont fr\u00e9quentes.",
   "lecons": "Sur 24 h, les strat\u00e9gies de tendance envoy\u00e9es (Tendance H1 et Confluence Pro 30m) ont atteint TP1 dans 4 cas sur 5 alors que les 2 trades silencieux ont perdu, mais l'\u00e9chantillon (7 trades) est trop petit pour conclure.",
   "fait": "2026-12-30",
-  "votes": "Tendance D1 baissi\u00e8re \u00b7 momentum 60 jours n\u00e9gatif \u00b7 H4 baissi\u00e8re \u00b7 H1 baissi\u00e8re",
-  "quand": "30/12 21:31"
+  "votes": "Tendance D1 baissi\u00e8re \u00b7 momentum 60 jours n\u00e9gatif \u00b7 H4 baissi\u00e8re \u00b7 H1 neutre",
+  "quand": "31/12 08:01"
  },
  "plan_essais": 0,
- "matin": "2026-12-30",
+ "matin": "2026-12-31",
  "matin_essais": 0,
  "pris": {
   "15m|2026-12-18T13:15:00+00:00": 3,
@@ -3594,30 +3594,30 @@
  },
  "moteur": {
   "vu": {
-   "RP": "2026-12-31 08:55:00",
-   "O5": "2026-12-31 08:55:00",
-   "R4": "2026-12-31 08:55:00",
-   "IB": "2026-12-31 08:55:00",
-   "BK": "2026-12-31 08:55:00",
-   "DO": "2026-12-31 08:55:00",
-   "GN": "2026-12-31 08:55:00",
-   "ST": "2026-12-31 08:45:00",
-   "IC": "2026-12-31 08:45:00",
-   "CC": "2026-12-31 08:45:00",
-   "CB": "2026-12-31 08:45:00",
-   "MM": "2026-12-31 08:45:00",
-   "DN": "2026-12-31 08:45:00",
-   "RN": "2026-12-31 08:30:00",
-   "HB": "2026-12-31 08:30:00",
-   "N7": "2026-12-31 08:30:00",
-   "NC": "2026-12-31 08:00:00",
-   "OQ": "2026-12-31 08:00:00",
-   "OD": "2026-12-31 08:00:00",
-   "OH": "2026-12-31 08:00:00",
-   "ZN": "2026-12-31 08:00:00",
-   "EM": "2026-12-31 08:00:00",
-   "M2": "2026-12-31 08:00:00",
-   "ZO": "2026-12-31 08:00:00",
+   "RP": "2026-12-31 09:00:00",
+   "O5": "2026-12-31 09:00:00",
+   "R4": "2026-12-31 09:00:00",
+   "IB": "2026-12-31 09:00:00",
+   "BK": "2026-12-31 09:00:00",
+   "DO": "2026-12-31 09:00:00",
+   "GN": "2026-12-31 09:00:00",
+   "ST": "2026-12-31 09:00:00",
+   "IC": "2026-12-31 09:00:00",
+   "CC": "2026-12-31 09:00:00",
+   "CB": "2026-12-31 09:00:00",
+   "MM": "2026-12-31 09:00:00",
+   "DN": "2026-12-31 09:00:00",
+   "RN": "2026-12-31 09:00:00",
+   "HB": "2026-12-31 09:00:00",
+   "N7": "2026-12-31 09:00:00",
+   "NC": "2026-12-31 09:00:00",
+   "OQ": "2026-12-31 09:00:00",
+   "OD": "2026-12-31 09:00:00",
+   "OH": "2026-12-31 09:00:00",
+   "ZN": "2026-12-31 09:00:00",
+   "EM": "2026-12-31 09:00:00",
+   "M2": "2026-12-31 09:00:00",
+   "ZO": "2026-12-31 09:00:00",
    "RE": "2026-12-31 08:00:00",
    "S4": "2026-12-31 08:00:00"
   },
@@ -3630,7 +3630,7 @@
     "tp": null,
     "jour": "2026-12-28",
     "ts": "2026-12-28 09:00:00",
-    "vu": "2026-12-31 08:54:00",
+    "vu": "2026-12-31 09:00:00",
     "n": 0,
     "tid": "h1|EM|2026-12-28T07:00:00+00:00"
    },
@@ -3642,7 +3642,7 @@
     "tp": 3489.3741591470402,
     "jour": "2026-12-29",
     "ts": "2026-12-29 16:00:00",
-    "vu": "2026-12-31 08:54:00",
+    "vu": "2026-12-31 09:00:00",
     "n": 0,
     "tid": "h4|RE|2026-12-29T14:00:00+00:00"
    },
@@ -3654,7 +3654,7 @@
     "tp": 38625.27675124051,
     "jour": "2026-12-30",
     "ts": "2026-12-30 09:00:00",
-    "vu": "2026-12-31 08:54:00",
+    "vu": "2026-12-31 09:00:00",
     "n": 0,
     "tid": "m5|RP|2026-12-30T07:00:00+00:00",
     "fiche": {
